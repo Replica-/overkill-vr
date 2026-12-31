@@ -2,6 +2,7 @@
 #include "effects.h"
 #include "game.h"
 #include "menu.h"
+#include "record.h"
 #include "reload.h"
 #include <mmsystem.h>
 #include <stdio.h>
@@ -25,7 +26,7 @@ void HandsStart()
 
 static void Sound(const char *name)
 {
-    Log("sound %s\n", name);
+    Log("sound %s at %.3f\n", name, RecordSeconds());
     static const bool silent = IniInt("headless", 0) != 0;
     char path[MAX_PATH + 40];
     snprintf(path, sizeof path, "%soverkill_vr\\%s.wav", g_folder, name);
@@ -121,6 +122,10 @@ static void Handle(unsigned ev, int gunHand, const GameGun &gun)
     if (ev & EV_RACK) {
         Sound("rack");
         Buzz(!gunHand, 0.8f, 0.05f);
+    }
+    if (ev & EV_HOME) {
+        Sound("slam");
+        Buzz(gunHand, 0.7f, 0.04f);
     }
     if (ev & EV_READY) GameSetAmmo(gun.capacity);
 }
@@ -245,15 +250,16 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
         return;
     }
     // While there is something to grab the free hand's trigger does it too, and throws no grenade.
+    ReloadInput in = { held, frame.grip[other], frame.hand[other], false, out->reload,
+                       (frame.eye[0].p + frame.eye[1].p) * 0.5f + Vec3{ 0, -0.62f + g_settings.waist * 0.01f, 0 },
+                       gun.ammo, dt, action.slide > 0 };
     static bool grabBefore, triggerGrabs;
     bool trigger = raw.down[other][B_TRIGGER];
     if (!trigger) triggerGrabs = false;
-    else if (!r.magIn || r.carrying || open) triggerGrabs = true;
+    else if (!r.magIn || r.carrying || open || Reload::AtBelt(in) || r.AtSlide(c, in)) triggerGrabs = true;
     if (triggerGrabs && g_settings.bind[ACT_GRENADE] == B_COUNT + B_TRIGGER) out->grenade = false;
     bool grab = Pressed(raw, ACT_GRAB, h) || triggerGrabs;
-    ReloadInput in = { held, frame.grip[other], frame.hand[other], grab, out->reload,
-                       (frame.eye[0].p + frame.eye[1].p) * 0.5f + Vec3{ 0, -0.62f + g_settings.waist * 0.01f, 0 },
-                       gun.ammo, dt, action.slide > 0 };
+    in.grab = grab;
     unsigned happened = r.Step(c, in);
     if (grab && !grabBefore && !r.carrying && !r.slideHeld) {
         Vec3 d = in.hand.p - in.waist;
@@ -271,8 +277,28 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
     if (r.carrying) Add(gun.model, PART_MAGAZINE, r.mag);
     if (r.falling) Add(gun.model, PART_MAGAZINE, r.fall);
     if (in.tracked) {
-        Add(other ? MODEL_GLOVE_RIGHT : MODEL_GLOVE_LEFT, PART_BODY, in.hand);
-        if (!r.magIn && !r.carrying) {  // where the next magazine hangs
+        // The glove closes on what it has got hold of: over the slide, or round the magazine as it goes in.
+        static float onto;
+        static Pose last;
+        Pose hand = in.hand;
+        if (r.slideHeld) {
+            // From above, knuckles across, thumb towards the player, the wrist 35 degrees back.
+            Quat over = Mul({ 0, other ? -0.3007f : 0.3007f, 0, 0.9537f }, { 0.70711f, other ? 0.70711f : -0.70711f, 0, 0 });
+            last = Compose(held, { over, c.slide + Vec3{ 0, 0, r.slide } });
+        } else if (r.guiding) {
+            last = Compose(r.mag, Inverse(Reload::InHand(c, { { 0, 0, 0, 1 }, {} })));
+        }
+        onto = r.slideHeld || r.guiding ? fminf(onto + dt / 0.08f, 1) : fmaxf(onto - dt / 0.12f, 0);
+        if (onto > 0) {
+            float s = hand.q.x * last.q.x + hand.q.y * last.q.y + hand.q.z * last.q.z + hand.q.w * last.q.w < 0 ? -onto : onto;
+            float k = 1 - onto;
+            Quat q = { hand.q.x * k + last.q.x * s, hand.q.y * k + last.q.y * s, hand.q.z * k + last.q.z * s,
+                       hand.q.w * k + last.q.w * s };
+            float n = 1 / sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w + 1e-9f);
+            hand = { { q.x * n, q.y * n, q.z * n, q.w * n }, hand.p * k + last.p * onto };
+        }
+        Add(other ? MODEL_GLOVE_RIGHT : MODEL_GLOVE_LEFT, PART_BODY, hand);
+        if (!r.carrying) {  // where the next magazine hangs
             Vec3 f = Rotate(frame.eye[0].q, { 0, 0, -1 });
             float turn = atan2f(-f.x, -f.z) / 2;
             Quat q = { 0, sinf(turn), 0, cosf(turn) };

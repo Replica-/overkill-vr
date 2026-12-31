@@ -198,7 +198,7 @@ void InputClick(float x, float y)
     g_click = 60;
 }
 
-void InputFrame(const VrFrame &frame, const VrButtons &b, float a, float bScale, bool immersive)
+void InputFrame(const VrFrame &frame, const Pose &shift, const VrButtons &b, float a, float bScale, bool immersive)
 {
     if (g_click > 0) {  // point, press, let go
         g_click--;
@@ -225,6 +225,7 @@ void InputFrame(const VrFrame &frame, const VrButtons &b, float a, float bScale,
             float reach = AimDistance();
             hit = ray.p + Rotate(ray.q, { 0, 0, -(reach > 0 ? reach : 50) });
         }
+        hit = Compose(shift, { {}, hit }).p;  // the game aims with its own camera
         if (hit.z < -0.2f) {
             g_x = 0.5f + 0.5f * a * hit.x / -hit.z;
             g_y = 0.5f - 0.5f * bScale * hit.y / -hit.z;

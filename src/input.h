@@ -11,7 +11,7 @@ void InputPollTest();          // reads <out>\input.txt, used by automated tests
 
 // a, b: x and y scale of the game's projection. immersive: aim through the game camera;
 // otherwise aim at the cinema screen.
-void InputFrame(const VrFrame &frame, const VrButtons &buttons, float a, float b, bool immersive);
+void InputFrame(const VrFrame &frame, const Pose &shift, const VrButtons &buttons, float a, float b, bool immersive);
 
 // The cinema screen: centred straight ahead of the origin.
 const float kCinemaDistance = 3.0f, kCinemaHalfWidth = 2.0f;

@@ -5,7 +5,7 @@ $out = Join-Path $root 'build'
 New-Item -ItemType Directory -Force $out | Out-Null
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -property installationPath
-$src = 'proxy', 'headless', 'input', 'xr', 'weapons', 'profile', 'game', 'controls', 'menu', 'hands', 'effects' | ForEach-Object { "`"$root\src\$_.cpp`"" }
+$src = 'proxy', 'headless', 'input', 'xr', 'weapons', 'profile', 'game', 'controls', 'menu', 'hands', 'effects', 'record' | ForEach-Object { "`"$root\src\$_.cpp`"" }
 $bat = Join-Path $out 'build.cmd'
 @"
 @echo off

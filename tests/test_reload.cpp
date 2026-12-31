@@ -58,7 +58,7 @@ int main()
             if (ammo) ammo = 1;
             Check(step(away, false, true) == 0, "held button does nothing more", name);
             Check(step(away, true, false) == 0 && !r.carrying, "no magazine away from the belt", name);
-            step(away, false, false);
+            for (int i = 0; i < 12; i++) step(away, false, false);
             Pose belt = { { 0, 0, 0, 1 }, waist + Vec3{ -0.2f, 0.05f, -0.1f } };
             Check(step(belt, true, false) == EV_TAKE && r.carrying, "magazine from the belt", name);
             Check(step(at(depth + 0.15f), true, false) == 0 && !r.guiding, "still loose below the gun", name);
@@ -87,6 +87,7 @@ int main()
             for (int i = 0; i < 10; i++) step(away, false, false);
             Check(r.slide == c.travel, "empty gun locks open", name);
             step(away, false, true);
+            for (int i = 0; i < 12; i++) step(away, false, false);
             step({ { 0, 0, 0, 1 }, waist }, true, false);
             step(at(depth + 0.02f), true, false);
             Check(step(at(0.005f), true, false) == EV_SEAT && r.slide == c.travel, "stays open with a new magazine", name);
@@ -99,6 +100,45 @@ int main()
             ammo = 8;
             for (int i = 0; i < 10; i++) step(away, false, false);
             Check(r.slide == 0, "closed when loaded", name);
+        }
+        // Ready beforehand: a fresh magazine is taken while the old one is still in, and goes in by itself.
+        {
+            Reload r;
+            int ammo = 5;
+            auto step = [&](Pose hand, bool grab, bool eject) {
+                return r.Step(c, { gun, hand, true, grab, eject, waist, ammo, 1 / 90.0f });
+            };
+            auto beside = [&](float along, float aside) {
+                Pose p = at(along);
+                Vec3 across = Cross(out, Vec3{ 1, 0, 0 });
+                p.p = p.p + Rotate(gun.q, across * (aside / Length(across)));
+                return p;
+            };
+            Check(step({ { 0, 0, 0, 1 }, waist }, true, false) == EV_TAKE && r.magIn, "taken with one still in", name);
+            for (int i = 0; i < 20; i++) step(at(depth * 0.5f), true, false);
+            Check(r.carrying && !r.guiding && r.magIn, "a full gun takes no second one", name);
+            step(beside(depth + 0.07f, 0.07f), true, true);
+            Check(!r.magIn && r.carrying && !r.guiding, "the old one falls first", name);
+            unsigned ev = 0;
+            for (int i = 0; i < 40; i++) ev |= step(beside(depth + 0.07f, 0.07f), true, false);
+            Check((ev & EV_SEAT) && (ev & EV_READY) && r.magIn, "snaps in from near the gun", name);
+            Check(!r.slideHeld, "the hand that loaded does not catch the slide", name);
+        }
+        // Closing the hand first and then coming to the slide takes it as well, from up to 14 cm.
+        {
+            Reload r;
+            auto step = [&](Pose hand, bool grab) {
+                return r.Step(c, { gun, hand, true, grab, false, waist, 5, 1 / 90.0f });
+            };
+            step(away, true);
+            Pose hold = slideAt(0);
+            hold.p = hold.p + Rotate(gun.q, { 0, 0.13f, 0 });
+            Check(step(hold, true) == EV_SLIDE, "slide from 13 cm", name);
+            hold.p = hold.p + Rotate(gun.q, { 0, 0, c.travel });
+            Check(step(hold, true) == EV_RACK && fabsf(r.slide - c.travel) < 1e-4f, "it follows the hand", name);
+            unsigned ev = 0;
+            for (int i = 0; i < 10; i++) ev |= step(hold, false);
+            Check(ev == EV_HOME && r.slide == 0, "and snaps forward", name);
         }
         // Letting go of the magazine loses it; a new one has to be fetched.
         Reload r;

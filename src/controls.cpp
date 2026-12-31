@@ -14,7 +14,7 @@ static const int kFree = B_COUNT;  // added to a button: on the free hand
 static const int kDefaults[ACT_COUNT] = { B_TRIGGER, B_A, kFree + B_GRIP, B_STICK_UP, kFree + B_TRIGGER, B_B,
                                           kFree + B_A, kFree + B_STICK, kFree + B_B };
 
-Settings g_settings = { RELOAD_POINT, HAND_RIGHT, 0, 1, CROSS_GAME, 1, 1080, 6 };
+Settings g_settings = { RELOAD_POINT, HAND_RIGHT, 0, 1, CROSS_GAME, 1, 1080, 6, 1 };
 
 static const char *File()
 {
@@ -61,6 +61,7 @@ void SettingsLoad()
     s.flash = Read("options", "flash", 1, 0, 1);
     s.lines = Read("options", "screen_height", IniInt("screen_height", 1080), 720, 2160);
     s.distance = Read("options", "hud_distance", (int)IniFloat("hud_distance", 6), 1, 30);
+    s.steady = Read("options", "steady_camera", IniInt("steady_camera", 1), 0, 1);
     SettingsDefaultButtons();
     bool used[2 * B_COUNT] = {}, clash = false;
     for (int i = 0; i < ACT_COUNT; i++) {
@@ -85,6 +86,7 @@ void SettingsSave()
     Write("options", "flash", s.flash);
     Write("options", "screen_height", s.lines);
     Write("options", "hud_distance", s.distance);
+    Write("options", "steady_camera", s.steady);
     for (int i = 0; i < ACT_COUNT; i++) Write("buttons", kActionKeys[i], s.bind[i]);
 }
 

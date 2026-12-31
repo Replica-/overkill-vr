@@ -27,6 +27,7 @@ struct Settings {
     int crosshair, flash;
     int lines;      // of the menus and the in-game display: 1080 or 1440; read once, at the start
     int distance;   // of the in-game display, metres
+    int steady;     // the camera neither shakes nor bounces
     int bind[ACT_COUNT];
 };
 extern Settings g_settings;

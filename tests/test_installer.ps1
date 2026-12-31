@@ -14,7 +14,7 @@ Check "refuses another mod's d3d9.dll" ((Install) -ne 0 -and (Get-Content "$dir\
 Remove-Item "$dir\d3d9.dll"
 Check 'installs' ((Install) -eq 0)
 Check 'mod is there' ((Get-Item "$dir\d3d9.dll").VersionInfo.ProductName -eq 'overkill-vr')
-Check '14 models, 5 sounds' (@(Get-ChildItem "$dir\overkill_vr\*.owm").Count -eq 14 -and @(Get-ChildItem "$dir\overkill_vr\*.wav").Count -eq 5)
+Check '14 models, 6 sounds' (@(Get-ChildItem "$dir\overkill_vr\*.owm").Count -eq 14 -and @(Get-ChildItem "$dir\overkill_vr\*.wav").Count -eq 6)
 Check 'settings written' ((Get-Content "$dir\overkill_vr.ini" -Raw) -match [regex]::Escape("out=$dir\overkill_vr\log"))
 Add-Content "$dir\overkill_vr.ini" 'eye_max=2000'
 Set-Content "$dir\overkill_vr\controls.ini" '[options]'

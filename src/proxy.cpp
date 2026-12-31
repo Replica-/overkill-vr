@@ -16,12 +16,16 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include "hooks.h"
 #include "game.h"
 #include "controls.h"
 #include "input.h"
 #include "profile.h"
+#include "reload.h"
+#include "steady.h"
 
 static HMODULE g_self, g_real;
 static char g_ini[MAX_PATH], g_testIni[MAX_PATH], g_out[MAX_PATH];
@@ -352,14 +356,86 @@ static void RestoreTextures(Dev *dev)
         if (g_game.texTwin[i]) o_SetTexture(dev, i, g_game.tex[i]);
 }
 
+static Steady g_steady;  // moves the player off the game's camera a little
+
 static void UpdateEyes()
 {
     static const float units = IniFloat("units_per_metre", 100);
     const VrFrame &f = XrFrame();
-    for (int e = 0; e < 2; e++) EyeMatrix(g_proj, f.eye[e], f.fov[e], units, g_eyeMatrix[e]);
+    for (int e = 0; e < 2; e++) EyeMatrix(g_proj, Compose(g_steady.shift, f.eye[e]), f.fov[e], units, g_eyeMatrix[e]);
 }
 
-static bool g_reloading;  // the game plays its own reload
+// Has the game draw all the scenery the eyes can see, not only what its own narrower camera does.
+static void LookWide()
+{
+    static const bool on = IniInt("wide_view", 1) != 0;
+    if (!on) return;
+    if (!g_immersive) return GameLookWide(0, 0);
+    const VrFrame &f = XrFrame();
+    float side = 0, up = 0;
+    for (int e = 0; e < 2; e++)
+        for (int i = 0; i < 4; i++) {  // the corners of the picture; the centre of an edge can lie further out
+            for (float k : { 1.0f, 0.0f }) {
+                Vec3 v = Rotate(Mul(g_steady.shift.q, f.eye[e].q), { (i & 1 ? f.fov[e].r : f.fov[e].l) * (i & 2 ? k : 1),
+                                              (i & 2 ? f.fov[e].u : f.fov[e].d) * (i & 2 ? 1 : k), -1 });
+                side = fmaxf(side, atan2f(fabsf(v.x), -v.z));
+                up = fmaxf(up, atan2f(fabsf(v.y), -v.z));
+            }
+        }
+    const float room = 0.10f, most = 1.48f;  // the head goes on turning until the picture is shown
+    GameLookWide(fminf(side + room, most), fminf(up + room, most));
+}
+
+static bool g_cameraSeen;  // this frame
+
+static void SeeCamera()
+{
+    g_cameraSeen = true;
+    static double last;
+    float dt = last ? fminf((float)(Now() - last) / 1000, 0.05f) : 0, c[48];
+    last = Now();
+    if (!g_immersive || !g_settings.steady || !GameCamera(c)) {
+        g_steady.Reset();
+    } else {
+        // The columns of the first matrix are the camera's right, up and forward; the second begins with its place.
+        static const float units = IniFloat("units_per_metre", 100);
+        Quat q = TurnTo({ 1, 0, 0 }, { 0, 1, 0 }, { c[0], c[4], -c[8] }, { c[1], c[5], -c[9] });
+        g_steady.Step({ q, { c[16] / units, c[17] / units, -c[18] / units } }, dt);
+    }
+    UpdateEyes();
+    static FILE *log = IniInt("camera_log", 0) ? fopen((std::string(g_out) + "\\camera.bin").c_str(), "wb") : nullptr;
+    float m[60] = { (float)Now(), (float)g_immersive, g_proj.a, g_proj.b };
+    memcpy(m + 52, &g_steady.shift, sizeof g_steady.shift);
+    if (log && GameCamera(m + 4)) fwrite(m, sizeof m, 1, log);
+}
+
+static bool g_reloading;         // the game plays its own reload
+static unsigned g_reloadFrame;   // the last frame without that
+static UINT g_part[3];           // what is drawn: first index, base vertex, triangles
+
+// While reloading the game shows arms and a gun hung just before the camera; the player has their own. They are
+// what was not there before: a monster at arm's length was.
+static bool GameArms(Dev *dev)
+{
+    struct Seen { unsigned first, last; bool arm; };
+    static std::unordered_map<unsigned long long, Seen> seen;
+    IDirect3DVertexBuffer9 *vb = nullptr;
+    UINT offset, stride;
+    dev->GetStreamSource(0, &vb, &offset, &stride);
+    if (vb) vb->Release();
+    unsigned long long key = (UINT_PTR)vb;
+    for (UINT v : { offset, g_part[0], g_part[1], g_part[2] }) key = (key ^ v) * 0x100000001B3ull;
+    if (seen.size() > 20000) seen.clear();
+    auto [i, fresh] = seen.try_emplace(key, Seen{ g_frame, g_frame, false });
+    if (!fresh && g_frame - i->second.last > 60) i->second.first = g_frame;
+    i->second.last = g_frame;
+    if (!g_reloading) return false;
+    const float *m = g_game.wvp;
+    if (m[15] > 250) i->second.first = 0, i->second.arm = false;  // comes from further away
+    if (!(m[15] > -50 && m[15] < 130 && fabsf(m[3]) < 130 && fabsf(m[7]) < 130)) return false;
+    i->second.arm |= i->second.first + 15 > g_reloadFrame;
+    return i->second.arm;
+}
 
 static void GameMatrix(Dev *dev)
 {
@@ -436,10 +512,9 @@ template <class F> static HRESULT DrawScene(Dev *dev, F draw)
             g_proj = p;
             UpdateEyes();
         }
+        if (g_proj.valid && !g_cameraSeen) SeeCamera();
         move = g_immersive && g_proj.valid;
-        // While reloading the game shows arms and a gun hung just before the camera; the player has their own.
-        const float *m = g_game.wvp;
-        if (move && g_reloading && m[15] > 0 && m[15] < 100 && fabsf(m[3]) < 80 && fabsf(m[7]) < 80) return D3D_OK;
+        if (move && GameArms(dev)) return D3D_OK;
     }
     if (!move) GameMatrix(dev);
     HRESULT hr = D3D_OK;
@@ -938,6 +1013,7 @@ static void FinishVrFrame(Dev *dev)
     GameStayAwake();
     if (g_immersive) GameJoin();
     g_reloading = GameHeld().reloading;
+    if (!g_reloading) g_reloadFrame = g_frame;
     static const int first = IniInt("weapon1", -1), second = IniInt("weapon2", -1);
     static bool playing;
     playing |= g_perspectiveDraws > 0;
@@ -961,7 +1037,10 @@ static void FinishVrFrame(Dev *dev)
     g_eyeImage = false;
     g_hudOld = true;
     if (g_proj.valid) UpdateEyes();
-    InputFrame(XrFrame(), g_cover ? VrButtons() : XrButtons(), g_proj.a, g_proj.b, g_immersive);
+    g_cameraSeen = false;
+    LookWide();
+    GameCameraShake(!g_settings.steady || !g_vr);
+    InputFrame(XrFrame(), g_steady.shift, g_cover ? VrButtons() : XrButtons(), g_proj.a, g_proj.b, g_immersive);
 }
 
 HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const RGNDATA *r)
@@ -1279,11 +1358,13 @@ static HRESULT STDMETHODCALLTYPE h_SetVertexShaderConstantF(Dev *dev, UINT reg, 
 
 HOOKED(HRESULT, DrawPrimitive, Dev *dev, D3DPRIMITIVETYPE t, UINT s, UINT n)
 {
+    g_part[0] = s, g_part[1] = 0, g_part[2] = n;
     return Draw(dev, "DP", n, [&] { return o_DrawPrimitive(dev, t, s, n); });
 }
 
 HOOKED(HRESULT, DrawIndexedPrimitive, Dev *dev, D3DPRIMITIVETYPE t, INT b, UINT m, UINT nv, UINT s, UINT n)
 {
+    g_part[0] = s, g_part[1] = b, g_part[2] = n;
     return Draw(dev, "DIP", n, [&] { return o_DrawIndexedPrimitive(dev, t, b, m, nv, s, n); });
 }
 

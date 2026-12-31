@@ -8,6 +8,7 @@
 #include "input.h"
 #include "hands.h"
 #include "menu.h"
+#include "record.h"
 #include <d3d11.h>
 #include <dxgi.h>
 #include <stdio.h>
@@ -764,12 +765,14 @@ static void Simulate()
 {
     // Head slightly turned and moved, so that a wrong matrix is plain to see.
     float yaw = IniFloat("sim_yaw", 0) * 3.14159265f / 360;
-    Pose head = { { 0, sinf(yaw), 0, cosf(yaw) },
+    float pitch = IniFloat("sim_pitch", 0) * 3.14159265f / 360;
+    Pose head = { Mul({ 0, sinf(yaw), 0, cosf(yaw) }, { sinf(pitch), 0, 0, cosf(pitch) }),
                   { IniFloat("sim_x", 0), IniFloat("sim_y", 0), IniFloat("sim_z", 0) } };
     g_frame.active = true;
     for (int e = 0; e < 2; e++) {
         g_frame.eye[e] = Compose(head, { { 0, 0, 0, 1 }, { e ? 0.032f : -0.032f, 0, 0 } });
         g_frame.fov[e] = { e ? -0.9f : -1.2f, e ? 1.2f : 0.9f, 1.1f, -1.1f };
+        if (Recording()) g_frame.fov[e] = { -1.1918f, 1.1918f, 1.1918f, -1.1918f };  // the game's own 16:9 in the middle
     }
     g_buttons.hand = 1;
     g_frame.hand[1] = true;
@@ -847,6 +850,23 @@ static void SimulateSubmit(const VrImages &im)
     }
     if (im.save && MenuIsOpen() && MenuPixels()) SaveTexture(MenuTexture(), im.save, "menu");
     if (im.save && !im.immersive && HintTexture()) SaveTexture(HintTexture(), im.save, "hint");
+    if (Recording() && im.immersive) {
+        static ID3D11Texture2D *film;
+        static ID3D11RenderTargetView *view;
+        ID3D11Texture2D *src = Shared(im.eye[1]);
+        if (src && !film) {
+            D3D11_TEXTURE2D_DESC d;
+            src->GetDesc(&d);
+            d.MiscFlags = 0;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET;
+            if (SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &film))) g_dev->CreateRenderTargetView(film, nullptr, &view);
+        }
+        if (src && view) {
+            g_ctx->CopyResource(film, src);
+            DrawHands(src, view, 1);
+            RecordFrame(g_dev, g_ctx, film, Shared(im.hud));
+        }
+    }
     if (!im.immersive || !im.save) return;
     for (int e = 0; e < 2; e++) {
         ID3D11Texture2D *src = Shared(im.eye[e]), *dst = nullptr;

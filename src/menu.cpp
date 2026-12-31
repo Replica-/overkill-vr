@@ -4,7 +4,7 @@
 
 enum { PAGE_MAIN, PAGE_BUTTONS };
 enum {
-    ROW_RELOAD, ROW_CROSS, ROW_FLASH, ROW_HAND, ROW_WAIST, ROW_DISTANCE, ROW_LINES, ROW_VIBRATION, ROW_BUTTONS,
+    ROW_RELOAD, ROW_CROSS, ROW_FLASH, ROW_STEADY, ROW_HAND, ROW_WAIST, ROW_DISTANCE, ROW_LINES, ROW_VIBRATION, ROW_BUTTONS,
     ROW_RECENTRE, ROW_BACK, MAIN_ROWS
 };
 enum { ROW_DEFAULTS = ACT_COUNT, ROW_RETURN, BUTTON_ROWS };
@@ -21,7 +21,7 @@ static HFONT g_title, g_text, g_small;
 static int Rows() { return g_page == PAGE_MAIN ? MAIN_ROWS : BUTTON_ROWS; }
 static RECT RowBox(int i)
 {
-    const int h = 66;
+    const int h = 60;
     return { 40, 140 + i * h, kMenuW - 40, 140 + (i + 1) * h - 8 };
 }
 
@@ -91,6 +91,7 @@ static void Paint()
         Row(ROW_RELOAD, "Reload", s.reload == RELOAD_HANDS ? "Realistic" : "Arcade");
         Row(ROW_CROSS, "Crosshair", crosses[s.crosshair]);
         Row(ROW_FLASH, "Muzzle flash", s.flash ? "On" : "Off");
+        Row(ROW_STEADY, "Steady camera", s.steady ? "On" : "Off");
         Row(ROW_HAND, "Gun hand", hands[s.gunHand]);
         snprintf(text, sizeof text, "-    %+d cm    +", s.waist);
         Row(ROW_WAIST, "Belt height", s.waist ? text : "-    Normal    +");
@@ -113,6 +114,7 @@ static void Paint()
             hint = about[s.crosshair];
             break;
         }
+        case ROW_STEADY: hint = "Takes out the shaking, swaying and bouncing of the game's camera."; break;
         case ROW_DISTANCE: hint = "How far away score, ammo and subtitles float."; break;
         case ROW_LINES: hint = "Changes the next time you start the game."; break;
         case ROW_WAIST: hint = "Where fresh magazines hang. Click the left or right half."; break;
@@ -152,6 +154,7 @@ static MenuResult Click(int row)
     case ROW_RELOAD: s.reload = !s.reload; break;
     case ROW_CROSS: s.crosshair = (s.crosshair + 1) % 4; break;
     case ROW_FLASH: s.flash = !s.flash; break;
+    case ROW_STEADY: s.steady = !s.steady; break;
     case ROW_DISTANCE: {
         int d = s.distance + (g_x < kMenuW * 0.78f ? -1 : 1);
         if (d >= 2 && d <= 12) s.distance = d;

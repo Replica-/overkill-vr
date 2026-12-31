@@ -41,6 +41,7 @@ both sticks in for a second works too.
 | Crosshair | Normal (the game's own), On the target, Laser pointer, Off |
 | Muzzle flash | On, Off |
 | Gun hand | Left, Right, The one that fires |
+| Steady camera | On, Off: takes out the shaking when you are hit, the swaying and the bounce of every step, and softens sudden turns |
 | Belt height | where fresh magazines hang |
 | In-game display distance | 2 to 12 m |
 | Menu and display resolution | 1080p, 1440p (from the next start) |
@@ -52,8 +53,8 @@ With every crosshair but Normal, a shot goes exactly where the barrel points, ho
 ## Reloading
 
 - **Arcade**: aim outside the game's picture and press *fire* or *reload*.
-- **Realistic**: *reload* drops the magazine. Take a new one from your belt with the other hand (*grab*) and push it into
-  the gun. If you shot it empty the slide is locked back: grab it, pull and let go. A round left in the chamber can
+- **Realistic**: *reload* drops the magazine. Take a new one from your belt with the other hand (*grab*), before or after
+  that, and bring it near the grip: it snaps in. If you shot it empty the slide is locked back: grab it, pull and let go. A round left in the chamber can
   still be fired, and needs no cocking.
 
 The magnum, automatic shotgun, machine pistol and assault rifle have magazines. The hand cannon (a revolver), pump
@@ -112,7 +113,8 @@ All made for this mod, nothing is taken from the game. Rendered in Blender (the 
 
 `assets\blender\weapons.py` builds them by script: nine weapons, two gloves, empty cases, muzzle flashes, laser and
 crosshair. The `.blend` files are beside it; `export_weapons.py` writes the `assets\weapons\*.owm` files the mod loads and
-`pictures.py` renders the pictures above. The sounds are synthesised by `tools\make_sounds.py`.
+`pictures.py` renders the pictures above. The reload sounds were generated
+with Stable Audio 3 Medium (Stability AI Community License) and cut by `tools\make_sounds.py`.
 
 ## Tests
 
@@ -122,5 +124,5 @@ crosshair. The `.blend` files are beside it; `export_weapons.py` writes the `ass
 - `scripts\build_fake_runtime.ps1`, then `run_test.ps1 -Settings 'vr=1 runtime=<repo>\build\fake_runtime.dll'`: the real
   OpenXR code against a stand-in for SteamVR; `build\fake_runtime.log` lists broken rules and stand-stills.
 - `tools\play_test.ps1 'reload magnum' -Settings 'reload=1'`: simulated hands play a scene (`reload <weapon>`,
-  `empty <weapon> <shots>`, `shoot <shots>`, `point`, `pause`, `menu`). `effect_time=10` slows down flash, slide and cases.
+  `empty <weapon> <shots>`, `early <weapon> <shots>`, `shoot <shots>`, `point`, `pause`, `menu`). `effect_time=10` slows down flash, slide and cases.
 - `tools\fps_test.ps1 -Level 5 -Hz 120`: frame rate and game speed, with a log of what else uses the graphics card.

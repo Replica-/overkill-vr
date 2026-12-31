@@ -158,3 +158,94 @@ void GameFreeRunning()
     }
     *(int *)(engine + 0x48) = 0;
 }
+
+// Before drawing anything the engine asks whether it is inside its camera's view. The slopes of that view's
+// four sides are read in four routines; they read these instead.
+static float g_sides[4];  // sines, then cosines, of the half angles sideways and up
+
+void GameLookWide(float side, float up)
+{
+    static const struct { DWORD at; int which; } reads[] = {
+        { 0x6547A9, 0 }, { 0x654748, 1 }, { 0x6547B1, 2 }, { 0x654757, 3 },
+        { 0x654876, 0 }, { 0x65485F, 1 }, { 0x65487F, 2 }, { 0x65486A, 3 },
+        { 0x6DEDE8, 0 }, { 0x6DEE38, 1 }, { 0x6DEDF4, 2 }, { 0x6DEE2D, 3 },
+        { 0x6DF866, 0 }, { 0x6DF8AF, 1 }, { 0x6DF871, 2 }, { 0x6DF8A4, 3 },
+    };
+    static int ready = -1;
+    if (!GameKnown() || !ready || (ready < 0 && side <= 0)) return;
+    const float *own = (float *)At(0x9C7F28);
+    if (ready < 0) {
+        ready = 1;
+        for (auto &r : reads)
+            if (*(DWORD *)At(r.at) != (DWORD)(own + r.which)) ready = 0;
+        Log(ready ? "scenery is drawn as wide as the headset sees\n" : "cannot widen the scenery\n");
+        if (!ready) return;
+        memcpy(g_sides, own, sizeof g_sides);
+        for (auto &r : reads) {
+            DWORD old;
+            if (!VirtualProtect(At(r.at), 4, PAGE_EXECUTE_READWRITE, &old)) continue;
+            *(float **)At(r.at) = g_sides + r.which;
+            VirtualProtect(At(r.at), 4, old, &old);
+        }
+        FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    }
+    if (side <= 0) {
+        memcpy(g_sides, own, sizeof g_sides);
+        return;
+    }
+    g_sides[0] = sinf(side);
+    g_sides[1] = sinf(up);
+    g_sides[2] = cosf(side);
+    g_sides[3] = cosf(up);
+}
+
+// The camera's update ends with one turn that adds up the shake of every hit (up to 30 degrees within a tenth
+// of a second), the sway of standing still and the like. Only that call is redirected.
+static bool g_shake = true;
+static void(__cdecl *o_Shake)(float *matrix, float x, float y, float z);
+
+static void __cdecl h_Shake(float *matrix, float x, float y, float z)
+{
+    if (g_shake) o_Shake(matrix, x, y, z);
+}
+
+void GameCameraShake(bool on)
+{
+    static int ready = -1;
+    if (!GameKnown() || !ready || (ready < 0 && on)) return;
+    if (ready < 0) {
+        BYTE *call = At(0x4DE388);
+        DWORD old;
+        ready = call[0] == 0xE8 && call + 5 + *(int *)(call + 1) == At(0x6A7570) &&
+                VirtualProtect(call, 5, PAGE_EXECUTE_READWRITE, &old);
+        Log(ready ? "camera shake can be left out\n" : "cannot leave out the camera shake\n");
+        if (!ready) return;
+        *(void **)&o_Shake = At(0x6A7570);
+        *(int *)(call + 1) = (int)((BYTE *)h_Shake - (call + 5));
+        VirtualProtect(call, 5, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), call, 5);
+    }
+    g_shake = on;
+    // The bob of every step: how far up and aside. The level's own scripts may set it again.
+    float *bob = *(float **)At(0x99B8F4);
+    static float own[2];
+    if (!bob) return;
+    bob += 0x8C / 4;
+    for (int i = 0; i < 2; i++) {
+        if (!on && bob[i] != 0) {
+            own[i] = bob[i];
+            bob[i] = 0;
+        } else if (on && bob[i] == 0) {
+            bob[i] = own[i];
+            own[i] = 0;
+        }
+    }
+}
+
+bool GameCamera(float *matrices)
+{
+    if (!GameKnown()) return false;
+    memcpy(matrices, At(0x9C7E48), 32 * sizeof(float));
+    memcpy(matrices + 32, At(0x9C7FB0), 16 * sizeof(float));
+    return true;
+}

@@ -31,6 +31,7 @@ enum ReloadEvent {
     EV_SLIDE = 8,   // slide gripped
     EV_RACK = 16,   // slide all the way back
     EV_READY = 32,  // loaded: the game may have a full magazine
+    EV_HOME = 64,   // slide forward again
 };
 
 inline float Dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -62,8 +63,10 @@ struct Reload {
     bool carrying = false, guiding = false;  // in the free hand; its top already in the well
     bool falling = false, slideHeld = false, pulled = false;
     bool closing = false;  // the slide has been let go to load the first round
+    bool reaching = false; // the hand closed on nothing: it takes the first thing it comes to
     bool grabBefore = false, ejectBefore = false;
     float slide = 0, slideFrom = 0, fallTime = 0;
+    float toGo = 0;        // how far the guided magazine still has to go
     Pose mag = {}, fall = {};  // where to draw the carried and the falling magazine
     Vec3 fallSpeed = {};
 
@@ -76,6 +79,17 @@ struct Reload {
         front = front * (1 / Length(front));
         Quat q = TurnTo(up, front, { 0, 0, -1 }, { 0, -1, 0 });
         return Compose(hand, { q, Rotate(q, c.hold) * -1.0f });
+    }
+
+    static bool AtBelt(const ReloadInput &in)
+    {
+        Vec3 d = in.hand.p - in.waist;
+        return d.y < 0.25f && d.y > -0.45f && sqrtf(d.x * d.x + d.z * d.z) < 0.45f;
+    }
+
+    bool AtSlide(const Clip &c, const ReloadInput &in) const
+    {
+        return Length(Compose(Inverse(in.gun), in.hand).p - (c.slide + Vec3{ 0, 0, slide })) < 0.14f;
     }
 
     void Drop(const Pose &from, Vec3 speed)
@@ -93,6 +107,7 @@ struct Reload {
         bool press = grab && !grabBefore, let = !grab && grabBefore;
         bool eject = in.eject && !ejectBefore;
         grabBefore = grab;
+        reaching = grab && (reaching || press);
         ejectBefore = in.eject;
 
         Vec3 out = c.well - c.top;
@@ -115,27 +130,25 @@ struct Reload {
 
         if (in.ammo > 0) closing = false;
         const float rest = in.locks && in.ammo <= 0 && !closing ? c.travel : 0;
-        if (press && magIn && Length(hand - (c.slide + Vec3{ 0, 0, slide })) < 0.11f) {
+        if (reaching && magIn && !carrying && AtSlide(c, in)) {
             slideHeld = true;
+            reaching = false;
             pulled = false;
             slideFrom = hand.z - slide;
             ev |= EV_SLIDE;
-        } else if (press && !magIn && !carrying) {
-            Vec3 d = in.hand.p - in.waist;
-            if (d.y < 0.25f && d.y > -0.45f && sqrtf(d.x * d.x + d.z * d.z) < 0.45f) {
-                carrying = true;
-                guiding = false;
-                ev |= EV_TAKE;
-            }
+        } else if (reaching && !carrying && AtBelt(in)) {  // also before the old magazine is out
+            carrying = true;
+            guiding = reaching = false;
+            ev |= EV_TAKE;
         }
 
         if (slideHeld) {
             slide = fminf(fmaxf(hand.z - slideFrom, 0), c.travel);
-            if (slide > 0.8f * c.travel && !pulled) {
+            if (slide > 0.65f * c.travel && !pulled) {
                 pulled = true;
                 ev |= EV_RACK;
             }
-            if (let || Length(hand - c.slide) > c.travel + 0.25f) {
+            if (let || Length(hand - c.slide) > c.travel + 0.35f) {
                 slideHeld = false;
                 closing = needRack;
             }
@@ -146,6 +159,7 @@ struct Reload {
         }
         if (pulled && slide < 0.3f * c.travel) {  // forward again
             pulled = false;
+            ev |= EV_HOME;
             if (needRack) ev |= EV_READY;
             needRack = false;
         }
@@ -155,11 +169,18 @@ struct Reload {
             Pose rel = Compose(toGun, mag);
             Vec3 d = rel.p + Rotate(rel.q, c.top) - c.top;
             float along = Dot(d, out), side = Length(d - out * along);  // along: 0 seated, depth at the opening
-            if (guiding && (side > 0.13f || along > depth + 0.10f)) guiding = false;
-            if (!guiding && Dot(Rotate(rel.q, out), out) > 0.5f && side < 0.06f && along < depth + 0.05f && along > -0.04f)
+            bool free = !magIn && !(falling && fallTime < 0.12f);  // the old one is out of the way
+            if (guiding && (side > 0.17f || along > depth + 0.16f)) guiding = false;
+            if (free && !guiding && Dot(Rotate(rel.q, out), out) > 0.4f && side < 0.09f && along < depth + 0.09f &&
+                along > -0.06f) {
                 guiding = true;
-            if (guiding) mag = Compose(in.gun, { { 0, 0, 0, 1 }, out * fmaxf(along, 0) });
-            if (guiding && along < fmaxf(depth * 0.6f, 0.015f)) {
+                toGo = along;
+            }
+            if (guiding) {  // near enough: it goes in by itself, or faster if it is pushed
+                toGo = fminf(toGo - in.dt * (depth + 0.09f) / 0.15f, along);
+                mag = Compose(in.gun, { { 0, 0, 0, 1 }, out * fmaxf(toGo, 0) });
+            }
+            if (guiding && (let || toGo < 0.01f)) {
                 carrying = guiding = false;
                 magIn = true;
                 needRack = in.ammo <= 0;
