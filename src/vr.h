@@ -63,6 +63,11 @@ struct VrImages {
     const char *save;  // tests: write the finished eye images to <save>_left.bmp, _right.bmp
 };
 
+// The barrel of the gun in the hand, from its muzzle along -z; false: none is held.
+bool GunRay(Pose *ray);
+// How far along it the world begins, in metres, measured a few frames ago; 0: nothing there.
+float AimDistance();
+
 struct VrButtons {
     bool fire, reload, change, grenade, menu, skip;
     bool manual;       // the hands do the reloading: reload is only the magazine button
@@ -74,4 +79,6 @@ void XrEyeSize(UINT *w, UINT *h);
 const VrFrame &XrFrame();                        // frame being rendered now
 const VrButtons &XrButtons();
 void XrSubmit(const VrImages &images);           // ends this frame and starts the next
+bool XrWorn();                                   // the headset is on somebody's head
+bool XrReadPixel(HANDLE shared, float *value);    // of a 1x1 R32F texture, some frames late; false: not yet
 void XrHaptic(int hand, float strength, float seconds);

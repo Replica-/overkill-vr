@@ -1,7 +1,7 @@
 ; Installer of overkill-vr. Build it with scripts\make_installer.ps1.
 ; Adds files to the game folder and changes none of the game's own.
 #define Name "House of the Dead Overkill VR"
-#define Version "1.0"
+#define Version "1.1"
 #define SteamId "246580"
 #define Start "-applaunch " + SteamId + " typing:0 skip-intro"
 

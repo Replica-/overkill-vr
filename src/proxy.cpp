@@ -8,6 +8,7 @@
 
 #include "stereo.h"
 #include <d3d9.h>
+#include <d3dcompiler.h>
 #include <mmsystem.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include <vector>
 #include "hooks.h"
 #include "game.h"
+#include "controls.h"
 #include "input.h"
 #include "profile.h"
 
@@ -63,7 +65,7 @@ const char *OutDir() { return g_out; }
 
 void ScreenSize(UINT *w, UINT *h)
 {
-    static const int height = IniInt("screen_height", 1440);
+    static const int height = g_settings.lines;
     *h = (UINT)(height < 720 ? 720 : height > 2160 ? 2160 : height) & ~1u;
     *w = (*h * 16 / 9 + 1) & ~1u;
 }
@@ -98,6 +100,10 @@ struct Twin {
     IDirect3DTexture9 *tex[2];
     IDirect3DSurface9 *surf[2];
     HANDLE share[2];
+    // SCENE is drawn here, the eyes side by side, so that going from eye to eye is only another viewport:
+    // switching targets for every object costs more than drawing it. Split() copies the halves to surf.
+    IDirect3DSurface9 *wide;
+    bool fresh;   // wide has something that surf has not
 };
 
 static std::map<void *, Twin *> g_twinOf;  // by game texture, game surface and copy surface
@@ -127,7 +133,9 @@ static bool g_eyeImage;              // eye images were completed this frame
 static bool g_hudOld;                // the HUD layer still holds the frame before
 static double g_firstFrame;
 static char g_saveBase[MAX_PATH];    // set for one frame when a capture wants the eye images
-static double g_msGpu, g_msPresent;  // time spent waiting, since the last fps line
+static double g_msGpu, g_msPresent, g_msAim, g_msDraw;
+static unsigned g_splits;            // copies out of a wide target
+static unsigned g_drawn;             // draws since the last fps line  // time spent waiting, since the last fps line
 
 static double Now()
 {
@@ -144,9 +152,21 @@ static Twin *Find(void *p)
     return it == g_twinOf.end() ? nullptr : it->second;
 }
 
+static IDirect3DTexture9 *g_depthTex;
+static float g_aimDistance;
+
+float AimDistance() { return g_aimDistance; }
+
 static IDirect3DSurface9 *DepthFor(Dev *dev, UINT w, UINT h, int side)
 {
     IDirect3DSurface9 *&s = g_depth[(w << 17) | (h << 1) | side];
+    if (!s && !side && w == 2 * g_eyeW && h == g_eyeH && IniInt("aim_depth", 1)) {  // one that a shader can read, to find what the gun points at
+        if (SUCCEEDED(o_CreateTexture(dev, w, h, 1, D3DUSAGE_DEPTHSTENCIL, (D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'),
+                                      D3DPOOL_DEFAULT, &g_depthTex, nullptr)))
+            g_depthTex->GetSurfaceLevel(0, &s);
+        else
+            Log("depth cannot be read: aiming at a fixed distance\n");
+    }
     if (!s && FAILED(dev->CreateDepthStencilSurface(w, h, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, &s, nullptr)))
         Log("depth %ux%u failed\n", w, h);
     return s;
@@ -182,6 +202,10 @@ static void AddTwin(Dev *dev, IDirect3DTexture9 *game, UINT w, UINT h, D3DFORMAT
     if (shared) f = D3DFMT_A8R8G8B8;
     for (int i = 0; i < 2; i++)
         if (!MakeTarget(dev, t->rw, t->rh, f, shared, &t->tex[i], &t->surf[i], &t->share[i])) return;
+    if (t->kind == SCENE && FAILED(dev->CreateRenderTarget(2 * t->rw, t->rh, f, D3DMULTISAMPLE_NONE, 0, FALSE, &t->wide, nullptr))) {
+        Log("no room for a wide target\n");
+        return;
+    }
     IDirect3DSurface9 *s = nullptr;
     game->GetSurfaceLevel(0, &s);
     g_twinOf[game] = g_twinOf[s] = g_twinOf[t->surf[0]] = g_twinOf[t->surf[1]] = t;
@@ -197,10 +221,51 @@ static void AddTwin(Dev *dev, IDirect3DTexture9 *game, UINT w, UINT h, D3DFORMAT
 
 // ---- drawing ----------------------------------------------------------------
 
-static void Bind(Dev *dev, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds, UINT w, UINT h, UINT rw, UINT rh)
+// What the device really has, to leave out calls that change nothing.
+static struct {
+    IDirect3DSurface9 *rt, *ds;
+    D3DVIEWPORT9 vp;
+    bool wvpStale;  // c0-c3 hold an eye's matrix or an old one
+} g_bound;
+
+static void Target(Dev *dev, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds)
 {
-    o_SetRenderTarget(dev, 0, rt);
-    o_SetDepthStencilSurface(dev, ds);
+    if (rt != g_bound.rt) {
+        o_SetRenderTarget(dev, 0, rt);  // also resets the viewport
+        g_bound.vp.Width = 0;
+        g_bound.rt = rt;
+    }
+    if (ds != g_bound.ds) o_SetDepthStencilSurface(dev, ds);
+    g_bound.ds = ds;
+}
+
+static void View(Dev *dev, const D3DVIEWPORT9 &v)
+{
+    if (!memcmp(&v, &g_bound.vp, sizeof v)) return;
+    o_SetViewport(dev, &v);
+    g_bound.vp = v;
+}
+
+static RECT Half(const Twin *t, int side)
+{
+    return { (LONG)(side * t->rw), 0, (LONG)((side + 1) * t->rw), (LONG)t->rh };
+}
+
+static void Split(Dev *dev, Twin *t)
+{
+    if (!t->fresh) return;
+    t->fresh = false;
+    g_splits++;
+    for (int e = 0; e < (g_immersive ? 2 : 1); e++) {
+        RECT r = Half(t, e);
+        o_StretchRect(dev, t->wide, &r, t->surf[e], nullptr, D3DTEXF_NONE);
+    }
+}
+
+static void Bind(Dev *dev, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds, UINT w, UINT h, UINT rw, UINT rh,
+                 UINT left = 0)
+{
+    Target(dev, rt, ds);
     D3DVIEWPORT9 v = g_game.vp;
     if (w != rw || h != rh) {
         v.X = v.X * rw / w;
@@ -208,19 +273,58 @@ static void Bind(Dev *dev, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds, UINT w,
         v.Width = v.Width * rw / w;
         v.Height = v.Height * rh / h;
     }
-    o_SetViewport(dev, &v);
+    v.X += left;
+    View(dev, v);
 }
 
 static void BindTwin(Dev *dev, Twin *t, int side)
 {
+    if (t->kind == SCENE) {
+        Bind(dev, t->wide, DepthFor(dev, 2 * t->rw, t->rh, 0), t->w, t->h, t->rw, t->rh, side * t->rw);
+        t->fresh = true;
+        return;
+    }
     Bind(dev, t->surf[side], DepthFor(dev, t->rw, t->rh, side), t->w, t->h, t->rw, t->rh);
 }
 
 static void BindGame(Dev *dev)
 {
-    o_SetRenderTarget(dev, 0, g_game.rt);
-    o_SetDepthStencilSurface(dev, g_game.ds);
-    o_SetViewport(dev, &g_game.vp);
+    Target(dev, g_game.rt, g_game.ds);
+    View(dev, g_game.vp);
+}
+
+// Which texture slots the pixel shader in use reads. The game leaves old ones bound.
+static DWORD SlotsRead(Dev *dev)
+{
+    static std::map<IDirect3DPixelShader9 *, DWORD> known;
+    IDirect3DPixelShader9 *ps = nullptr;
+    dev->GetPixelShader(&ps);
+    if (!ps) return ~0u;
+    auto it = known.find(ps);
+    if (it == known.end()) {  // keeps the shader, so that its address is not used again
+        DWORD mask = 0;
+        UINT size = 0;
+        ps->GetFunction(nullptr, &size);
+        std::vector<DWORD> code(size / 4);
+        if (code.size() < 2 || FAILED(ps->GetFunction(code.data(), &size)) || (code[0] & 0xFFFF) < 0x200)
+            mask = ~0u;
+        else
+            for (size_t i = 1; i < code.size() && code[i] != 0xFFFF;) {
+                DWORD op = code[i] & 0xFFFF;
+                if (op == D3DSIO_COMMENT) {
+                    i += 1 + ((code[i] >> 16) & 0x7FFF);
+                    continue;
+                }
+                if (op == D3DSIO_DCL && i + 2 < code.size()) {
+                    DWORD r = code[i + 2], type = ((r >> 28) & 7) | ((r >> 8) & 0x18);
+                    if (type == D3DSPR_SAMPLER) mask |= 1u << (r & 15);
+                }
+                i += 1 + ((code[i] >> 24) & 15);
+            }
+        it = known.emplace(ps, mask).first;
+    } else
+        ps->Release();
+    return it->second;
 }
 
 static bool UseTextures(Dev *dev, int side)
@@ -228,6 +332,13 @@ static bool UseTextures(Dev *dev, int side)
     bool any = false;
     for (DWORD i = 0; i < 16; i++)
         if (Twin *t = g_game.texTwin[i]) {
+            if (t->fresh && t != g_game.twin && (SlotsRead(dev) >> i & 1)) {
+                Split(dev, t);
+                static int shown;
+                if (g_splits > 20 * 120 && shown++ < 40)
+                    Log("  copy for slot %lu, target %ux%u kind %d, view %lux%lu\n", i, g_game.twin ? g_game.twin->w : 0,
+                        g_game.twin ? g_game.twin->h : 0, g_game.twin ? g_game.twin->kind : -1, g_game.vp.Width, g_game.vp.Height);
+            }
             o_SetTexture(dev, i, t->tex[t->kind == CANVAS ? 0 : side]);
             any = true;
         }
@@ -249,6 +360,12 @@ static void UpdateEyes()
 
 static bool g_reloading;  // the game plays its own reload
 
+static void GameMatrix(Dev *dev)
+{
+    if (g_bound.wvpStale) o_SetVertexShaderConstantF(dev, 0, g_game.wvp, 4);
+    g_bound.wvpStale = false;
+}
+
 template <class F> static HRESULT DrawScene(Dev *dev, F draw)
 {
     Twin *t = g_game.twin;
@@ -266,10 +383,15 @@ template <class F> static HRESULT DrawScene(Dev *dev, F draw)
         const float *m = g_game.wvp;
         if (move && g_reloading && m[15] > 0 && m[15] < 100 && fabsf(m[3]) < 80 && fabsf(m[7]) < 80) return D3D_OK;
     }
+    if (!move) GameMatrix(dev);
     HRESULT hr = D3D_OK;
-    for (int e = 0; e < (g_immersive ? 2 : 1); e++) {
-        BindTwin(dev, t, e);
+    static int last;  // begin with the eye that was drawn last: half as many changes
+    const int eyes = g_immersive ? 2 : 1;
+    for (int i = 0; i < eyes; i++) {
+        const int e = eyes == 2 ? last ^ i : 0;
+        if (i == eyes - 1) last = e;
         UseTextures(dev, e);
+        BindTwin(dev, t, e);
         if (move) {
             float m[16];
             Transform(g_eyeMatrix[e], g_game.wvp, m);
@@ -277,7 +399,7 @@ template <class F> static HRESULT DrawScene(Dev *dev, F draw)
         }
         hr = draw();
     }
-    if (move) o_SetVertexShaderConstantF(dev, 0, g_game.wvp, 4);
+    if (move) g_bound.wvpStale = true;
     RestoreTextures(dev);
     return hr;
 }
@@ -305,7 +427,7 @@ static Box BoxOf(D3DPRIMITIVETYPE t, UINT prims, const void *v, UINT stride)
 
 // The canvas holds the game's status displays, and effects that only make sense on a flat
 // screen: film dirt and scratches, letterbox bars, fades.
-enum Flat { STATUS, FILM, BAR, FADE };
+enum Flat { STATUS, FILM, BAR, FADE, CROSS };
 static Flat g_flat;
 static bool g_letterbox;  // bars are in view: a cutscene
 
@@ -318,6 +440,7 @@ static Flat Sort(D3DPRIMITIVETYPE t, UINT prims, const void *v, UINT stride)
         float x, y;
         InputPointer(&x, &y);
         bool pointed = fabsf((b.x0 + b.x1) / 2 - (2 * x - 1)) < 0.02f && fabsf((b.y0 + b.y1) / 2 - (1 - 2 * y)) < 0.03f;
+        if (pointed && g_settings.crosshair != CROSS_GAME) return CROSS;
         return b.y1 - b.y0 < 1 && (b.x1 - b.x0 > 0.12f || pointed) ? STATUS : FILM;
     }
     if (b.x0 > -0.999f || b.x1 < 0.999f) return STATUS;
@@ -327,14 +450,126 @@ static Flat Sort(D3DPRIMITIVETYPE t, UINT prims, const void *v, UINT stride)
     return BAR;
 }
 
+// Follows the barrel through the left eye's depth picture until it goes behind something.
+static const char kAimShader[] = R"(
+sampler2D depth : register(s0);
+float4 from : register(c0);   // eye space, metres; w: game units per metre
+float4 dir : register(c1);
+float4 lens : register(c2);   // tangents to texture coordinates
+float4 proj : register(c3);   // A, B
+void vs(float4 p : POSITION, out float4 o : POSITION) { o = p; }
+float behind(float t) {
+    float3 q = from.xyz + dir.xyz * t;
+    float z = max(-q.z, 0.01);
+    float2 uv = q.xy / z * lens.xz + lens.yw;
+    if (q.z > -0.05 || any(uv < 0) || any(uv > float2(0.5, 1))) return -1;
+    float d = tex2Dlod(depth, float4(uv, 0, 0)).r - proj.x;
+    float w = abs(d) < 1e-7 ? 1e6 : proj.y / d / from.w;
+    return z - (w > 0 ? w : 1e6);
+}
+float4 ps() : COLOR {
+    float t = 0.05, last = 0.05, found = 0;
+    for (int i = 0; i < 72; i++) {
+        float b = behind(t);
+        if (found == 0 && b > 0 && b < max(0.6, (t - last) * 2)) found = t;
+        if (found == 0) { last = t; t = t * 1.085 + 0.01; }
+    }
+    if (found > 0)
+        for (int k = 0; k < 7; k++) {
+            float mid = (last + found) / 2;
+            if (behind(mid) > 0) found = mid; else last = mid;
+        }
+    return found;
+}
+)";
+
+static void DrawPlain(Dev *dev, const float *corners);  // one triangle, past the hooks
+
+static void MeasureAim(Dev *dev)
+{
+    static IDirect3DVertexShader9 *vs;
+    static IDirect3DPixelShader9 *ps;
+    static IDirect3DTexture9 *tex[3];
+    static IDirect3DSurface9 *spot[3];
+    static HANDLE share[3];
+    static IDirect3DStateBlock9 *state;
+    static bool failed;
+    static unsigned n;
+    Pose ray;
+    if (g_settings.crosshair == CROSS_GAME || !g_immersive || !g_depthTex || !g_proj.valid || failed || !GunRay(&ray)) {
+        g_aimDistance = 0;
+        n = 0;
+        return;
+    }
+    if (!ps) {
+        failed = true;
+        ID3DBlob *v = nullptr, *p = nullptr, *err = nullptr;
+        if (FAILED(D3DCompile(kAimShader, sizeof kAimShader - 1, "aim", nullptr, nullptr, "vs", "vs_3_0", 0, 0, &v, &err)) ||
+            FAILED(D3DCompile(kAimShader, sizeof kAimShader - 1, "aim", nullptr, nullptr, "ps", "ps_3_0", 0, 0, &p, &err))) {
+            Log("aim shader: %s\n", err ? (char *)err->GetBufferPointer() : "?");
+            return;
+        }
+        dev->CreateVertexShader((DWORD *)v->GetBufferPointer(), &vs);
+        dev->CreatePixelShader((DWORD *)p->GetBufferPointer(), &ps);
+        v->Release();
+        p->Release();
+        for (int i = 0; i < 3; i++)
+            if (!MakeTarget(dev, 1, 1, D3DFMT_R32F, true, &tex[i], &spot[i], &share[i])) return;
+        if (!vs || !ps || FAILED(dev->CreateStateBlock(D3DSBT_ALL, &state)))
+            return;
+        failed = false;
+    }
+    // The headset's device fetches the answer of two frames ago. Reading it back here (GetRenderTargetData)
+    // makes the driver work in step with the game and costs half the frame rate, waiting for it or not.
+    double before = Now();
+    const unsigned slot = n % 3;
+    if (n >= 3) XrReadPixel(share[(n + 1) % 3], &g_aimDistance);
+    n++;
+    static const float units = IniFloat("units_per_metre", 100);
+    const VrFrame &frame = XrFrame();
+    const Fov &f = frame.fov[0];
+    Pose r = Compose(Inverse(frame.eye[0]), ray);
+    Vec3 d = Rotate(r.q, { 0, 0, -1 });
+    const float c[16] = { r.p.x, r.p.y, r.p.z, units, d.x, d.y, d.z, 0, 0.5f / (f.r - f.l), -0.5f * f.l / (f.r - f.l),
+                          -1 / (f.u - f.d), f.u / (f.u - f.d), g_proj.A, g_proj.B, 0, 0 };
+    state->Capture();
+    Target(dev, spot[slot], nullptr);
+    static const DWORD states[][2] = {
+        { D3DRS_ZENABLE, 0 }, { D3DRS_ALPHABLENDENABLE, 0 }, { D3DRS_ALPHATESTENABLE, 0 }, { D3DRS_CULLMODE, D3DCULL_NONE },
+        { D3DRS_SCISSORTESTENABLE, 0 }, { D3DRS_STENCILENABLE, 0 }, { D3DRS_COLORWRITEENABLE, 15 },
+        { D3DRS_SRGBWRITEENABLE, 0 }, { D3DRS_FILLMODE, D3DFILL_SOLID }, { D3DRS_CLIPPLANEENABLE, 0 },
+    };
+    for (auto &s : states) dev->SetRenderState((D3DRENDERSTATETYPE)s[0], s[1]);
+    o_SetTexture(dev, 0, g_depthTex);
+    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetVertexShader(vs);
+    dev->SetPixelShader(ps);
+    dev->SetPixelShaderConstantF(0, c, 4);
+    dev->SetFVF(D3DFVF_XYZ);
+    static const float tri[9] = { -1, -1, 0.5f, -1, 3, 0.5f, 3, -1, 0.5f };
+    DrawPlain(dev, tri);
+    o_SetTexture(dev, 0, nullptr);
+    state->Apply();
+    g_bound.vp.Width = 0;
+    g_msAim += Now() - before;
+}
+
 template <class F> static HRESULT DrawCanvas(Dev *dev, F draw)
 {
     if (g_hudOld) {
         // The game paints its scene over the old picture and never clears it; this layer has no scene.
         g_hudOld = false;
-        o_SetRenderTarget(dev, 0, g_canvas->surf[1]);  // also sets the viewport to all of it
+        MeasureAim(dev);
+        Target(dev, g_canvas->surf[1], nullptr);
+        View(dev, { 0, 0, g_canvas->rw, g_canvas->rh, 0, 1 });
         o_Clear(dev, 0, nullptr, D3DCLEAR_TARGET, 0, 1, 0);
     }
+    GameMatrix(dev);
     BindTwin(dev, g_canvas, 0);
     bool scene = UseTextures(dev, 0);
     HRESULT hr = draw();
@@ -378,7 +613,13 @@ template <class F> static HRESULT Draw(Dev *dev, const char *kind, UINT prims, F
 {
     if (g_trace) TraceDraw(dev, kind, prims);
     if (!g_vr) return draw();
+    static const bool timed = IniInt("profile_draws", 0) != 0;
+    struct Timer {
+        double from = timed ? Now() : 0;
+        ~Timer() { if (timed) g_msDraw += Now() - from; g_drawn++; }
+    } timer;
     if (g_game.twin) return g_game.twin->kind == CANVAS ? DrawCanvas(dev, draw) : DrawScene(dev, draw);
+    GameMatrix(dev);
     BindGame(dev);
     bool any = UseTextures(dev, 0);
     HRESULT hr = draw();
@@ -506,6 +747,8 @@ static void ReadShadow(Dev *dev)
     dev->GetRenderTarget(0, &g_game.rt);
     dev->GetDepthStencilSurface(&g_game.ds);
     dev->GetViewport(&g_game.vp);
+    g_bound = {};
+    g_bound.wvpStale = true;
 }
 
 HOOKED(HRESULT, Reset, Dev *dev, D3DPRESENT_PARAMETERS *pp)
@@ -563,10 +806,10 @@ static bool KeepShot(Dev *dev, bool immersive)
 
 // The game always opens its Typing menu; House of the Dead has its own, one press away. Looks at a
 // small copy of the picture for the two logos of the Typing menu (82 and 25 or more points match
-// there, none on other screens) and presses the entry, once, when started with typing:0.
+// there, none on other screens) and presses the entry, once. Only in VR, however the game was started.
 static void OpenShootingMenu(Dev *dev)
 {
-    static bool done = !strstr(GetCommandLineA(), "typing:0") || strstr(GetCommandLineA(), "worldname:");
+    static bool done = strstr(GetCommandLineA(), "worldname:") != nullptr;
     static int tries;
     static IDirect3DSurface9 *mini, *sys;
     if (done || g_frame % 45) return;
@@ -658,10 +901,8 @@ HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const R
             SaveSurface(dev, bb, "frame");
             bb->Release();
         }
-        if (g_vr && g_immersive) {
-            snprintf(g_saveBase, sizeof g_saveBase, "%s\\eye_%03u", g_out, g_captures);
-            SaveSurface(dev, g_canvas->surf[1], "hud");
-        }
+        if (g_vr) snprintf(g_saveBase, sizeof g_saveBase, "%s\\eye_%03u", g_out, g_captures);
+        if (g_vr && g_immersive) SaveSurface(dev, g_canvas->surf[1], "hud");
         if (IniInt("objects", 0)) {
             snprintf(path, sizeof path, "%s\\objects_%03u.txt", g_out, g_captures);
             ProfileObjects(path);
@@ -674,6 +915,8 @@ HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const R
     }
     double before = Now();
     if (!g_firstFrame) g_firstFrame = before;
+    static const bool sample = IniInt("profile_sample", 0) != 0;
+    if (sample) ProfileSamples();
     HRESULT hr = o_Present(dev, s, d, w, r);
     g_msPresent += Now() - before;
     if (g_vr) FinishVrFrame(dev);
@@ -681,9 +924,10 @@ HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const R
     static double mark = Now();
     if (g_frame % 120 == 0) {
         double ms = (Now() - mark) / 120;
-        Log("frame %u: %.1f fps, %.2f ms = gpu wait %.2f + present %.2f + rest %.2f\n", g_frame, 1000 / ms, ms,
-            g_msGpu / 120, g_msPresent / 120, ms - (g_msGpu + g_msPresent) / 120);
-        g_msGpu = g_msPresent = 0;
+        Log("frame %u: %.1f fps, %.2f ms = gpu wait %.2f + present %.2f + rest %.2f (aim %.2f, draws %.2f for %u, %u copies)\n", g_frame, 1000 / ms, ms,
+            g_msGpu / 120, g_msPresent / 120, ms - (g_msGpu + g_msPresent) / 120, g_msAim / 120, g_msDraw / 120, g_drawn / 120, g_splits / 120);
+        g_msGpu = g_msPresent = g_msAim = g_msDraw = 0;
+        g_drawn = g_splits = 0;
         ProfileReport();
         mark = Now();
     }
@@ -833,8 +1077,14 @@ static HRESULT STDMETHODCALLTYPE h_StretchRect(Dev *dev, IDirect3DSurface9 *s, c
     if (!ts && !td) return o_StretchRect(dev, s, sr, d, dr, f);
     HRESULT hr = D3D_OK;
     for (int e = 0; e < (td && td->kind != CANVAS && g_immersive ? 2 : 1); e++)
+    {
+        if (ts) Split(dev, ts);
+        RECT half = td && td->kind == SCENE ? Half(td, e) : RECT{};
+        if (td && td->kind == SCENE) td->fresh = true;
         hr = o_StretchRect(dev, ts ? ts->surf[ts->kind == CANVAS ? 0 : e] : s, ts && ts->rw != ts->w ? nullptr : sr,
-                           td ? td->surf[e] : d, td && td->rw != td->w ? nullptr : dr, D3DTEXF_LINEAR);
+                           td && td->kind == SCENE ? td->wide : td ? td->surf[e] : d,
+                           td && td->kind == SCENE ? &half : td && td->rw != td->w ? nullptr : dr, D3DTEXF_LINEAR);
+    }
     return hr;
 }
 
@@ -882,6 +1132,11 @@ static HRESULT STDMETHODCALLTYPE h_Clear(Dev *dev, DWORD n, const D3DRECT *r, DW
     }
     HRESULT hr = D3D_OK;
     for (int e = 0; e < 2; e++) {
+        if (t->kind == SCENE && !g_game.vp.X && !g_game.vp.Y && g_game.vp.Width == t->w && g_game.vp.Height == t->h) {
+            BindTwin(dev, t, 0);
+            View(dev, { 0, 0, 2 * t->rw, t->rh, 0, 1 });
+            return o_Clear(dev, 0, nullptr, flags, c, z, st);
+        }
         BindTwin(dev, t, e);
         hr = o_Clear(dev, n, r, flags, t->kind == CANVAS && e ? 0 : c, z, st);
     }
@@ -917,7 +1172,14 @@ static HRESULT STDMETHODCALLTYPE h_SetVertexShaderConstantF(Dev *dev, UINT reg, 
     static int perspective;
     if (data && !reg && count >= 4 && perspective < 100 && IsPerspective(data) && ++perspective == 100)
         Log("first 3D frame: %u, %.1f s after the first frame\n", g_frame, (Now() - g_firstFrame) / 1000);
-    if (data && reg < 4) memcpy(g_game.wvp + reg * 4, data, (count < 4 - reg ? count : 4 - reg) * 16);
+    if (data && reg < 4) {
+        UINT own = count < 4 - reg ? count : 4 - reg;
+        memcpy(g_game.wvp + reg * 4, data, own * 16);
+        if (g_vr) {  // goes out with the draw, for the eyes or as it is
+            g_bound.wvpStale = true;
+            return count > own ? o_SetVertexShaderConstantF(dev, 4, data + own * 4, count - own) : D3D_OK;
+        }
+    }
     return o_SetVertexShaderConstantF(dev, reg, data, count);
 }
 
@@ -944,6 +1206,8 @@ HOOKED(HRESULT, DrawPrimitiveUP, Dev *dev, D3DPRIMITIVETYPE t, UINT n, const voi
     g_flat = STATUS;
     return hr;
 }
+
+static void DrawPlain(Dev *dev, const float *corners) { o_DrawPrimitiveUP(dev, D3DPT_TRIANGLELIST, 1, corners, 12); }
 
 HOOKED(HRESULT, DrawIndexedPrimitiveUP, Dev *dev, D3DPRIMITIVETYPE t, UINT m, UINT nv, UINT n, const void *id,
        D3DFORMAT f, const void *v, UINT st)

@@ -1,4 +1,5 @@
 #include "hands.h"
+#include "effects.h"
 #include "game.h"
 #include "menu.h"
 #include "reload.h"
@@ -15,7 +16,6 @@ static char g_folder[MAX_PATH];
 
 void HandsStart()
 {
-    SettingsLoad();
     HMODULE self = nullptr;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        (LPCSTR)&HandsStart, &self);
@@ -48,9 +48,44 @@ static float Seconds()
     return fminf(dt, 0.05f);
 }
 
-static void Add(int model, int part, const Pose &pose)
+static WeaponItem *Add(int model, int part, const Pose &pose, float back = 0)
 {
-    if (g_itemCount < kMaxItems) g_items[g_itemCount++] = { model, part, pose };
+    static WeaponItem spare;
+    WeaponItem *i = g_itemCount < kMaxItems ? &g_items[g_itemCount++] : &spare;
+    *i = { model, part, pose };
+    i->back = back;
+    return i;
+}
+
+static Pose g_ray;
+static bool g_haveRay;
+
+bool GunRay(Pose *ray)
+{
+    *ray = g_ray;
+    return g_haveRay;
+}
+
+// Laser or crosshair where the barrel points.
+static void AddPointer(const Pose &eye)
+{
+    if (g_settings.crosshair != CROSS_TARGET && g_settings.crosshair != CROSS_LASER) return;
+    float reach = AimDistance();
+    bool hit = reach > 0;
+    if (!hit) reach = 50;
+    Vec3 at = g_ray.p + Rotate(g_ray.q, { 0, 0, -reach });
+    float away = Length(at - eye.p);
+    if (g_settings.crosshair == CROSS_LASER) {
+        WeaponItem *beam = Add(MODEL_POINTER, PART_SLIDE, g_ray);
+        beam->scale = { 0.0024f, 0.0024f, reach };
+        beam->fade = 0.75f;
+        if (!hit) return;
+    }
+    float s = away * (g_settings.crosshair == CROSS_LASER ? 0.006f : 0.022f);
+    WeaponItem *mark = Add(MODEL_POINTER, g_settings.crosshair == CROSS_LASER ? PART_MAGAZINE : PART_BODY, { eye.q, at });
+    mark->scale = { s, s, s };
+    mark->cover = 1;
+    mark->fade = 0.9f;
 }
 
 int HandsItems(WeaponItem *items)
@@ -98,6 +133,7 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
     *out = {};
     out->hand = h;
     g_itemCount = 0;
+    g_haveRay = false;
     GameGun gun = GameHeld();
     static const int shown = IniInt("weapon", -1);  // tests: always this model
     if (shown >= 0) gun.model = shown;
@@ -107,9 +143,15 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
     both = raw.down[0][B_STICK] && raw.down[1][B_STICK] ? both + dt : 0;
     static bool menuBefore;
     bool menu = Pressed(raw, ACT_MENU, h) || both > 1;
-    if (menu && !menuBefore && !MenuIsOpen()) {
+    // The first time of all it opens by itself, once the player is there.
+    static const bool greet = SettingsNew() && (IniInt("vr", 1) == 1 || IniInt("welcome", 0));
+    static bool welcomed;
+    static float present;
+    if (greet && !welcomed && frame.hand[h] && XrWorn()) present += dt;
+    if (((menu && !menuBefore) || (present > 2.5f && !welcomed)) && !MenuIsOpen()) {
         MenuOpen(frame.eye[0]);
         g_paused = immersive && gun.model >= 0 && !GamePaused();
+        welcomed = true;
         if (g_paused) g_escape = 12;
         Log("menu opened\n");
     }
@@ -154,13 +196,35 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
     if (shot && physical && gun.ammo <= 0) {
         Sound("dry");
         Buzz(h, 0.3f, 0.02f);
-    } else if (shot) {
-        Buzz(h, 0.8f, 0.06f);
     }
+    // The game says when the gun really went off: a round is gone.
+    static void *gunBefore;
+    static int ammoBefore;
+    bool fired = gun.model >= 0 && gun.id == gunBefore && gun.ammo < ammoBefore && !gun.reloading &&
+                 (gun.ammo > 0 || ammoBefore <= 2);  // reloading empties it as well
+    if (gun.model >= 0 && gun.capacity <= 0) {  // the minigun counts no rounds: it fires while the trigger is held
+        static float wait;
+        wait = out->fire ? wait - dt : 0;
+        fired = out->fire && wait <= 0 && immersive && !GamePaused();
+        if (fired) wait += 0.07f;
+    }
+    gunBefore = gun.id;
+    ammoBefore = gun.ammo;
+    if (fired) Buzz(h, 0.8f, 0.06f);
 
     if (!immersive || gun.model < 0 || !frame.hand[h]) return;
     // The gun sits in the palm and points where the controller points.
     Pose held = { frame.aim[h].q, frame.grip[h].p };
+    const Shot &action = WeaponAction(gun.model);
+    GunMotion moved = EffectsUpdate(gun, held, fired, dt);
+    if (fired) Log("shot, %d left\n", gun.ammo);
+    const Clip &c = WeaponClip(gun.model);
+    // An empty gun with a magazine stays open.
+    bool open = gun.ammo <= 0 && gun.capacity > 0 && c.travel > 0;
+    g_ray = { held.q, held.p + Rotate(held.q, action.muzzle) };
+    g_haveRay = true;
+    if (!MenuIsOpen()) AddPointer({ frame.eye[0].q, (frame.eye[0].p + frame.eye[1].p) * 0.5f });
+    g_itemCount += EffectsItems(g_items + g_itemCount, kMaxItems - g_itemCount - 8);
     Reload &r = g_reload[gun.model];
     static void *weapon[kWeaponCount];
     if (weapon[gun.model] != gun.id) {  // a new level hands out new guns
@@ -171,16 +235,19 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
         r = Reload();
         Add(gun.model, PART_BODY, held);
         Add(gun.model, PART_MAGAZINE, held);
-        Add(gun.model, PART_SLIDE, held);
+        Add(gun.model, PART_SLIDE, held, open && action.slide > 0 ? c.travel : moved.slide);
+        Add(gun.model, PART_BOLT, held, open ? action.travel : moved.bolt);
         return;
     }
-    const Clip &c = WeaponClip(gun.model);
     ReloadInput in = { held, frame.grip[other], frame.hand[other], !settle && Pressed(raw, ACT_GRAB, h), out->reload,
                        (frame.eye[0].p + frame.eye[1].p) * 0.5f + Vec3{ 0, -0.62f + g_settings.waist * 0.01f, 0 },
-                       gun.ammo, dt };
+                       gun.ammo, dt, action.slide > 0 };
     Handle(r.Step(c, in), h, gun);
+    ammoBefore = GameHeld().ammo;  // rounds taken out by hand were not fired
     Add(gun.model, PART_BODY, held);
-    Add(gun.model, PART_SLIDE, Compose(held, { { 0, 0, 0, 1 }, { 0, 0, r.slide } }));
+    Add(gun.model, PART_SLIDE, held, fmaxf(r.slide, moved.slide));
+    float pull = r.slide / c.travel;
+    Add(gun.model, PART_BOLT, held, fmaxf(action.travel * (open && !r.closing && !r.slideHeld ? 1 : pull), moved.bolt));
     if (r.magIn) Add(gun.model, PART_MAGAZINE, held);
     if (r.carrying) Add(gun.model, PART_MAGAZINE, r.mag);
     if (r.falling) Add(gun.model, PART_MAGAZINE, r.fall);

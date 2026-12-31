@@ -1,7 +1,8 @@
 """Original weapon models for overkill-vr, one function each. See kit.py for the axes."""
 import math
+import random
 
-from kit import (arc, box, cut, empty, grip, guard, lathe, moving, part, plate, ribs, rod, screw, strap, trigger, tube)
+from kit import (action, arc, box, cut, empty, flame, grip, guard, lathe, moving, part, plate, ribs, rod, screw, strap, trigger, tube)
 
 
 def magazine_rounds(y, z, radius, length):
@@ -67,6 +68,7 @@ def heavy_pistol(body, small, handle, trim):
         magazine_rounds(-24, 24, 5, 26)
     lathe("chamber", [(4, 0), (4, 8.5), (70, 8.5), (70, 0)], small, 0, 68, 28)
     moving((0, -13.5, 22), (0, -27.5, -66), (0, -28, -66), (0, -20, 70), 36)
+    action((15, 34, 78), 36)
     guard(8, 62, 30, 34, body, 11)
     trigger(24, 29, small, 8)
     empty("muzzle", 182, 68)
@@ -136,6 +138,7 @@ def hand_cannon():
     guard(2, 60, 25, 33, "steel", 10)
     trigger(22, 24, "blued", 7)
     empty("muzzle", 263, bore)
+    action((0, -4, 54), 0)
 
 
 # ---- shotguns ---------------------------------------------------------------
@@ -144,7 +147,9 @@ def pump_shotgun():
     plate("receiver", [(-20, 30), (-34, 44), (-26, 74), (-8, 82), (168, 82), (174, 76), (174, 34), (160, 28)], 36, "blued",
           bevel=3, segments=3)
     plate("port", [(62, 56), (138, 56), (138, 74), (62, 74)], 1.0, "bore", 17.8, 0)
-    plate("bolt", [(66, 58), (112, 58), (112, 72), (66, 72)], 1.6, "bright", 17.6, 0.6)
+    with part("bolt"):
+        plate("bolt", [(66, 58), (112, 58), (112, 72), (66, 72)], 1.6, "bright", 17.6, 0.6)
+    action((20, 100, 65), 80)
     lathe("shell", [(114, 0), (114, 8), (136, 8), (136, 0)], "red", 11.4, 65, 20)
     tube("barrel", 168, 640, 12.5, 9.4, "blued", z=66, depth=120)
     tube("magazine", 168, 560, 14, 0.1, "blued", z=38, depth=0.5)
@@ -157,12 +162,13 @@ def pump_shotgun():
         box(f"post{i}", 184 + i * 28, 190 + i * 28, 77, 81, 4, "blued", bevel=0.3)
     lathe("bead", [(626, 0), (626, 2.6), (632, 2.6), (633, 0)], "brass", 0, 86, 16)
     # pump: grooved wood on steel bars
-    lathe("pump", [(288, 15), (288, 21), (294, 24.5), (424, 24.5), (438, 20), (440, 15)], "wood", 0, 39, 44, 1.2)
-    for i in range(11):
-        y = 304 + i * 11
-        lathe(f"groove{i}", [(y, 24), (y, 25.4), (y + 6, 25.4), (y + 6, 24)], "wood", 0, 39, 44, 0.6)
-    for s in (-1, 1):
-        box(f"bar{s}", 170, 292, 36, 44, 3, "steel", s * 15.5, 0.6)
+    with part("slide"):
+        lathe("pump", [(288, 15), (288, 21), (294, 24.5), (424, 24.5), (438, 20), (440, 15)], "wood", 0, 39, 44, 1.2)
+        for i in range(11):
+            y = 304 + i * 11
+            lathe(f"groove{i}", [(y, 24), (y, 25.4), (y + 6, 25.4), (y + 6, 24)], "wood", 0, 39, 44, 0.6)
+        for s in (-1, 1):
+            box(f"bar{s}", 170, 292, 36, 44, 3, "steel", s * 15.5, 0.6)
     # stock with a pistol wrist
     grip([(-16, 74), (-22, 34), (4, 26), (0, 6), (-12, -10), (-34, -22), (-58, -18), (-74, 2), (-120, 6), (-352, -52),
           (-356, 52), (-140, 62), (-84, 58), (-48, 66)], 38, "wood")
@@ -187,7 +193,9 @@ def auto_shotgun():
     plate("receiver", [(-30, 30), (-40, 40), (-40, 78), (-30, 88), (190, 88), (198, 80), (198, 40), (186, 30)], 42, "dark",
           bevel=3, segments=3)
     plate("port", [(70, 60), (146, 60), (146, 80), (70, 80)], 1.0, "bore", 20.8, 0)
-    plate("bolt", [(74, 62), (124, 62), (124, 78), (74, 78)], 2, "steel", 20.4, 0.6)
+    with part("bolt"):
+        plate("bolt", [(74, 62), (124, 62), (124, 78), (74, 78)], 2, "steel", 20.4, 0.6)
+    action((23, 108, 70), 50)
     with part("slide"):
         rod("handle", (20, 96, 72), (44, 96, 72), 5, "steel")
     box("handle_slot", 42, 102, 69, 75, 1.0, "bore", 20.9, 0)
@@ -241,7 +249,9 @@ def machine_pistol():
     plate("receiver", [(-46, 34), (-52, 42), (-52, 78), (-46, 84), (128, 84), (136, 76), (136, 40), (128, 34)], 34, "dark",
           bevel=2.4, segments=3)
     plate("port", [(30, 58), (72, 58), (72, 74), (30, 74)], 1.0, "bore", 16.8, 0)
-    plate("bolt", [(33, 60), (56, 60), (56, 72), (33, 72)], 1.8, "bright", 16.5, 0.6)
+    with part("bolt"):
+        plate("bolt", [(33, 60), (56, 60), (56, 72), (33, 72)], 1.8, "bright", 16.5, 0.6)
+    action((19, 51, 66), 46)
     ribs("cooling", 88, 124, 6, 48, 72, 35, "dark", 2.4, 2)
     with part("slide"):
         lathe("knob", [(82, 0), (82, 5), (90, 5), (94, 8), (102, 8), (103, 0)], "steel", 0, 0, 24, axis="z", at=60)
@@ -285,7 +295,9 @@ def assault_rifle():
           bevel=2.2)
     plate("upper", [(-42, 60), (-42, 84), (-34, 92), (170, 92), (176, 86), (176, 60)], 34, "dark", bevel=2.8, segments=3)
     plate("port", [(62, 66), (124, 66), (124, 82), (62, 82)], 1.0, "bore", 16.8, 0)
-    plate("bolt", [(66, 68), (112, 68), (112, 80), (66, 80)], 1.8, "bright", 16.5, 0.6)
+    with part("bolt"):
+        plate("bolt", [(66, 68), (112, 68), (112, 80), (66, 80)], 1.8, "bright", 16.5, 0.6)
+    action((19, 94, 74), 45, slide=False)
     plate("deflector", [(44, 66), (60, 66), (60, 84)], 9, "dark", 18, 1.6)
     rod("assist", (15, 34, 74), (25, 28, 74), 6, "steel")
     box("rail", -38, 392, 92, 96, 16, "dark", bevel=0.5)
@@ -383,6 +395,7 @@ def minigun():
         box(f"post{y}", y, y + 12, axis + 40, 130, 14, "steel", bevel=2)
     lathe("carry", [(84, 0), (84, 12), (90, 15), (254, 15), (260, 12), (260, 0)], "rubber", 0, 136, 32, 1.4)
     empty("muzzle", 721, axis)
+    action((40, 130, -30), 0)
 
 
 def crossbow():
@@ -476,6 +489,61 @@ def glove_right():
     glove(1)
 
 
+# ---- what a shot leaves behind, and where it goes --------------------------------
+
+def casings():
+    """Empty cases, lying along y around the origin: pistol (body), rifle (magazine), shotgun (slide)."""
+    def case(name, y, r, length, neck, neck_at, mat):
+        lathe(name, [(y, 0), (y, r * 1.04), (y + 1.2, r * 1.04), (y + 1.8, r * 0.86), (y + 3, r * 0.86), (y + 3.8, r),
+                     (y + neck_at, r), (y + min(neck_at + 6, length), neck), (y + length, neck),
+                     (y + length, neck * 0.88), (y + 5, neck * 0.88), (y + 5, 0)], mat, 0, 0, 24)
+        lathe(name + "_primer", [(y - 0.15, 0), (y - 0.15, r * 0.4), (y + 0.3, r * 0.42)], "bright", 0, 0, 14)
+
+    case("pistol", -16, 6.9, 32, 6.9, 32, "brass")
+    with part("magazine"):
+        case("rifle", -22, 4.9, 45, 3.3, 34, "brass")
+    with part("slide"):
+        case("base", -32, 10.2, 16, 10.2, 16, "brass")
+        lathe("hull", [(-17, 0), (-17, 9.9), (32, 9.9), (34, 9.2), (34, 8.4), (-12, 8.4), (-12, 0)], "red", 0, 0, 24)
+
+
+def flash():
+    """Muzzle flashes, burning forward from the origin: four shapes, one per part."""
+    for v, name in enumerate(("body", "magazine", "slide", "bolt")):
+        rng = random.Random(40 + v)
+        with part(name):
+            flame("core", (0, -4, 0), (0, 1, 0), 95, 15, "flame_core", v + 1, 0.2)
+            flame("mid", (0, -6, 0), (rng.uniform(-0.08, 0.08), 1, rng.uniform(-0.08, 0.08)), 165, 29, "flame_mid", v + 5)
+            flame("outer", (0, -8, 0), (rng.uniform(-0.1, 0.1), 1, rng.uniform(-0.1, 0.1)), 235, 44, "flame_outer", v + 9, 0.6)
+            arms = (5, 4, 6, 3)[v]
+            for i in range(arms):
+                a = 2 * math.pi * (i + rng.uniform(-0.22, 0.22)) / arms
+                lean = rng.uniform(0.35, 0.8)
+                d = (math.cos(a), lean, math.sin(a))
+                n = rng.uniform(70, 125)
+                flame(f"arm{i}", (0, 2, 0), d, n, n * 0.17, "flame_outer", v * 10 + i + 20, 0.6)
+                flame(f"arm_core{i}", (0, 2, 0), d, n * 0.68, n * 0.09, "flame_mid", v * 10 + i + 50, 0.3)
+            lathe("glow", [(40 - 165 * math.cos(math.radians(t)), 165 * math.sin(math.radians(t)) if 0 < t < 180 else 0)
+                           for t in range(0, 181, 10)], "flame_glow", 0, 0, 36)
+
+
+def pointer():
+    """Crosshair (body), facing back along y, one metre in radius; laser beam (slide), a metre long and thick."""
+    def flat(name, r0, r1):
+        lathe(name, [(0, r0), (0, r1), (10, r1), (10, r0), (0, r0)] if r0 else [(0, 0), (0, r1), (10, r1), (10, 0)],
+              "reticle", 0, 0, 48)
+    flat("ring", 860, 1000)
+    flat("dot", 0, 130)
+    for i in range(4):
+        a = math.pi / 2 * i
+        c, s = round(math.cos(a)), round(math.sin(a))
+        rod(f"tick{i}", (c * 640, 5, s * 640), (c * 1300, 5, s * 1300), 50, "reticle", 8)
+    with part("magazine"):   # the dot a laser leaves
+        flat("spot", 0, 1000)
+    with part("slide"):
+        lathe("beam", [(0, 0), (0, 1000), (1000, 1700), (1000, 0)], "laser", 0, 0, 16)
+
+
 ALL = {
     "magnum": magnum,
     "gold_magnum": gold_magnum,
@@ -488,4 +556,7 @@ ALL = {
     "crossbow": crossbow,
     "glove_left": glove_left,
     "glove_right": glove_right,
+    "casings": casings,
+    "flash": flash,
+    "pointer": pointer,
 }

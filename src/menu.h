@@ -5,6 +5,8 @@
 const int kMenuW = 1024, kMenuH = 960;
 const float kMenuHalfWidth = 0.62f, kMenuHalfHeight = kMenuHalfWidth * kMenuH / kMenuW;
 
+const int kHintW = 1024, kHintH = 64;      // the line under the cinema screen
+
 enum MenuResult { MENU_NOTHING, MENU_CLOSE, MENU_RECENTRE };
 
 void MenuOpen(const Pose &head);
@@ -13,3 +15,4 @@ const Pose &MenuPose();                    // centre of the panel, facing the pl
 // aim: ray of the pointing hand; gunHand: whose trigger clicks
 MenuResult MenuUpdate(const Pose &aim, const RawButtons &raw, int gunHand);
 const DWORD *MenuPixels();                 // BGRA, kMenuW x kMenuH
+const DWORD *HintPixels();                 // BGRA, kHintW x kHintH: how to get here

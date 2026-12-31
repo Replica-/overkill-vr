@@ -21,6 +21,7 @@ struct ReloadInput {
     Vec3 waist;    // on the body's axis, at belt height
     int ammo;      // rounds the game says are left
     float dt;
+    bool locks;    // the slide stays back when the gun is empty
 };
 
 enum ReloadEvent {
@@ -60,6 +61,7 @@ struct Reload {
     bool magIn = true, needRack = false;
     bool carrying = false, guiding = false;  // in the free hand; its top already in the well
     bool falling = false, slideHeld = false, pulled = false;
+    bool closing = false;  // the slide has been let go to load the first round
     bool grabBefore = false, ejectBefore = false;
     float slide = 0, slideFrom = 0, fallTime = 0;
     Pose mag = {}, fall = {};  // where to draw the carried and the falling magazine
@@ -106,15 +108,17 @@ struct Reload {
             if (fallTime > 1.2f) falling = false;
         }
         if (eject && magIn && !slideHeld) {
-            magIn = false;
+            magIn = closing = false;
             Drop(in.gun, Rotate(in.gun.q, out) * 1.2f);
             ev |= EV_EJECT;
         }
 
-        if (press && magIn && Length(hand - c.slide) < 0.11f) {
+        if (in.ammo > 0) closing = false;
+        const float rest = in.locks && in.ammo <= 0 && !closing ? c.travel : 0;
+        if (press && magIn && Length(hand - (c.slide + Vec3{ 0, 0, slide })) < 0.11f) {
             slideHeld = true;
             pulled = false;
-            slideFrom = hand.z;
+            slideFrom = hand.z - slide;
             ev |= EV_SLIDE;
         } else if (press && !magIn && !carrying) {
             Vec3 d = in.hand.p - in.waist;
@@ -131,9 +135,14 @@ struct Reload {
                 pulled = true;
                 ev |= EV_RACK;
             }
-            if (let || Length(hand - c.slide) > c.travel + 0.25f) slideHeld = false;
+            if (let || Length(hand - c.slide) > c.travel + 0.25f) {
+                slideHeld = false;
+                closing = needRack;
+            }
+        } else if (slide < rest) {
+            slide = fminf(slide + in.dt * c.travel / 0.02f, rest);
         } else {
-            slide = fmaxf(slide - in.dt * c.travel / 0.05f, 0);
+            slide = fmaxf(slide - in.dt * c.travel / 0.05f, rest);
         }
         if (pulled && slide < 0.3f * c.travel) {  // forward again
             pulled = false;

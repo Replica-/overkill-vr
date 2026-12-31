@@ -24,7 +24,7 @@ try {
     "== level $Level, eye $Eye, $Hz Hz"
     $r | Select-String 'FAILED'
     Get-Content (Join-Path $root 'out\proxy.log') | Select-String 'fps' | Select-Object -Last 8 | ForEach-Object Line
-    python (Join-Path $PSScriptRoot 'speed.py')
+    if ($At -match ',') { python (Join-Path $PSScriptRoot 'speed.py') }
     Receive-Job $watch | Select-Object -Last 5
 } finally {
     Stop-Job $watch; Remove-Job $watch -Force

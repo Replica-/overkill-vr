@@ -35,7 +35,7 @@ def capture():
 
 def reload(weapon):
     d = (ROOT / "assets/weapons" / f"{weapon}.owm").read_bytes()
-    v = struct.unpack("<13f", d[36:88])
+    v = struct.unpack("<13f", d[44:96])
     top, well, hold, slide, travel = v[0:3], v[3:6], v[6:9], v[9:12], v[12]
     out = [w - q for w, q in zip(well, top)]
     depth = math.sqrt(sum(c * c for c in out))
@@ -54,6 +54,45 @@ def reload(weapon):
     right(TRIGGER, hold=0.1)
     right()
     capture()
+
+
+def empty(weapon, rounds):
+    """Shoot it empty, fetch a magazine, seat it, pull the locked slide, shoot again."""
+    d = (ROOT / "assets/weapons" / f"{weapon}.owm").read_bytes()
+    v = struct.unpack("<13f", d[44:96])
+    top, well, hold, slide, travel = v[0:3], v[3:6], v[6:9], v[9:12], v[12]
+    out = [w - q for w, q in zip(well, top)]
+    depth = math.sqrt(sum(c * c for c in out))
+    at = lambda p, k=0.0, back=0.0: [g + c + o / depth * k for g, c, o in zip(GUN, p, out)][:2] + [GUN[2] + p[2] + out[2] / depth * k + back]
+    for _ in range(int(rounds)):
+        right(TRIGGER, hold=0.15)
+        right(hold=0.3)
+    capture()
+    belt = (-0.2, -0.6, -0.15)
+    tap(A)
+    left(belt)
+    left(belt, GRIP)
+    left(at(hold, depth + 0.02), GRIP)
+    left(at(hold, 0.005), GRIP)
+    left(at(hold, 0.005))
+    left(at(slide, 0, travel))
+    capture()
+    left(at(slide, 0, travel), GRIP)
+    left(at(slide, 0, travel + 0.01), GRIP)
+    left(at(slide, 0, travel + 0.01))
+    left(belt)
+    capture()
+    right(TRIGGER, hold=0.12)
+    capture()
+    right()
+
+
+def shoot(count, hold=0.12, gap=0.5):
+    """Shots, with a picture during each; run with effect_time=30 to see the flash and the slide."""
+    for _ in range(int(count)):
+        right(TRIGGER, hold=float(hold))
+        capture()
+        right(hold=float(gap))
 
 
 def point():
@@ -81,7 +120,7 @@ def pause():
 
 
 def menu():
-    def aim(row, x=0.0, height=92):
+    def aim(row, x=0.0, height=66):
         y = -0.1 + (0.5 - (140 + row * height + 40) / 960) * 2 * 0.62 * 960 / 1024
         d = (x - GUN[0], y - GUN[1], -1.4 - GUN[2])
         return dict(yaw=math.degrees(math.atan2(-d[0], -d[2])), pitch=math.degrees(math.atan2(d[1], math.hypot(d[0], d[2]))))
@@ -93,16 +132,18 @@ def menu():
     capture()
     tap(TRIGGER, **aim(0))                                        # reload by hand
     capture()
-    tap(TRIGGER, **aim(4))                                        # controls
+    tap(TRIGGER, **aim(1))                                        # crosshair: on the target
+    capture()
+    tap(TRIGGER, **aim(8))                                        # controls
     tap(TRIGGER, **aim(1, height=66))                             # reload: wants a button
     capture()
     tap(UP, **aim(1, height=66))                                  # taken by change weapon: they swap
     capture()
     tap(TRIGGER, **aim(10, height=66))                            # back
-    tap(TRIGGER, **aim(6))                                        # back to the game
+    tap(TRIGGER, **aim(10))                                       # back to the game
     right(hold=0.5)
     capture()
 
 
-{"reload": reload, "point": point, "menu": menu, "pause": pause}[sys.argv[1]](*sys.argv[2:])
+{"reload": reload, "point": point, "menu": menu, "pause": pause, "empty": empty, "shoot": shoot}[sys.argv[1]](*sys.argv[2:])
 print(",".join(shots) + "|" + ";".join(["0.02:none", "0.02:R 0.16 -0.18 -0.42 0 0"] + events))

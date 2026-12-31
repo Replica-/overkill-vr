@@ -4,6 +4,7 @@
 #include "input.h"
 #include "hooks.h"
 #include "game.h"
+#include "controls.h"
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
 #include <stdio.h>
@@ -218,6 +219,12 @@ void InputFrame(const VrFrame &frame, const VrButtons &b, float a, float bScale,
         // Where the shot lands at a typical distance, seen from the game camera.
         static const float range = IniFloat("aim_distance", 6);
         Vec3 hit = from + dir * range;
+        Pose ray;
+        if (g_settings.crosshair != CROSS_GAME && GunRay(&ray)) {
+            // Exactly what the barrel points at, however far that is.
+            float reach = AimDistance();
+            hit = ray.p + Rotate(ray.q, { 0, 0, -(reach > 0 ? reach : 50) });
+        }
         if (hit.z < -0.2f) {
             g_x = 0.5f + 0.5f * a * hit.x / -hit.z;
             g_y = 0.5f - 0.5f * bScale * hit.y / -hit.z;

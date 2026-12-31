@@ -7,7 +7,7 @@ import math
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Vector, noise
 
 MM = 0.001
 
@@ -27,10 +27,17 @@ MATERIALS = {
     "red": ((0.62, 0.08, 0.06), 0.0, 0.45, (0.80, 0.25, 0.20)),
     "bore": ((0.015, 0.015, 0.015), 0.2, 0.95, None),
     "string": ((0.75, 0.70, 0.58), 0.0, 0.85, None),
+    # Light, not surfaces: colour, brightness, and how much it fades towards its outline.
+    "flame_core": ((1.00, 0.96, 0.82), 1.0, 0.10, None),
+    "flame_mid": ((1.00, 0.72, 0.26), 0.75, 0.18, None),
+    "flame_outer": ((1.00, 0.40, 0.09), 0.55, 0.25, None),
+    "flame_glow": ((1.00, 0.52, 0.18), 0.30, 0.42, None),
+    "laser": ((1.00, 0.08, 0.05), 0.55, 0.0, None),
+    "reticle": ((1.00, 0.16, 0.10), 1.0, 0.0, None),
 }
 
 
-PART = "body"   # part of the objects being made: body, magazine or slide
+PART = "body"   # part of the objects being made: body, magazine, slide or bolt
 ANCHORS = {}    # how the parts move, see moving()
 
 
@@ -52,6 +59,40 @@ def moving(top, well, hold, slide, travel):
     """Reload points, (x, y, z) each: top of the seated magazine, the same point just as it leaves the
     well, where the hand holds the magazine, where the hand grips the slide; travel is the slide's way back."""
     ANCHORS.update(top=top, well=well, hold=hold, slide=slide, travel=travel)
+
+
+def action(eject, travel, slide=True):
+    """What a shot does: cases leave at eject (x, y, z); the bolt goes back by travel, and the slide too or not."""
+    ANCHORS.update(eject=eject, cycle=travel, cycle_slide=1 if slide else 0)
+
+
+def flame(name, start, direction, length, radius, mat, seed, wobble=0.35):
+    """Tongue of fire: a drop that is round at the start, torn into a point at the end."""
+    axis = Vector(direction).normalized()
+    side = axis.orthogonal().normalized()
+    up = axis.cross(side)
+    rings, sides = 18, 24
+    bm = bmesh.new()
+    rows = []
+    for i in range(1, rings):
+        t = i / rings
+        r = radius * math.sin(math.pi * t ** 0.55) ** 0.8
+        row = []
+        for j in range(sides):
+            a = 2 * math.pi * j / sides
+            d = side * math.cos(a) + up * math.sin(a)
+            p = d * 1.3 + axis * (t * 2.6) + Vector((seed * 7.1, seed * 3.3, 0))
+            row.append(bm.verts.new(Vector(start) + axis * length * t +
+                                    d * r * (1 + wobble * (0.4 + t) * 1.6 * noise.noise(p))))
+        rows.append(row)
+    ends = [bm.verts.new(Vector(start) + axis * length * k) for k in (0, 1)]
+    for a, b in zip(rows, rows[1:]):
+        for j in range(sides):
+            bm.faces.new((a[j], a[(j + 1) % sides], b[(j + 1) % sides], b[j]))
+    for j in range(sides):
+        bm.faces.new((ends[0], rows[0][(j + 1) % sides], rows[0][j]))
+        bm.faces.new((ends[1], rows[-1][j], rows[-1][(j + 1) % sides]))
+    return _finish(name, bm, mat, 0)
 
 
 def material(name):

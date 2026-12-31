@@ -15,7 +15,8 @@ enum Action {
 };
 extern const char *const kActionNames[ACT_COUNT];
 
-enum { RELOAD_POINT, RELOAD_HANDS };
+enum { RELOAD_POINT, RELOAD_HANDS };  // shown as Arcade, Realistic
+enum { CROSS_GAME, CROSS_TARGET, CROSS_LASER, CROSS_OFF };
 enum { HAND_LEFT, HAND_RIGHT, HAND_EITHER };
 
 // A binding is side * B_COUNT + button; side 0 is the hand with the gun, 1 the free hand.
@@ -23,10 +24,14 @@ struct Settings {
     int reload, gunHand;
     int waist;      // belt height, centimetres above the usual
     int vibration;
+    int crosshair, flash;
+    int lines;      // of the menus and the in-game display: 1080 or 1440; read once, at the start
+    int distance;   // of the in-game display, metres
     int bind[ACT_COUNT];
 };
 extern Settings g_settings;
 
+bool SettingsNew();  // the player has never chosen anything
 void SettingsLoad();
 void SettingsSave();
 void SettingsDefaultButtons();

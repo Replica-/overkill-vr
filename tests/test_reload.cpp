@@ -17,7 +17,7 @@ static Clip Load(const char *name)
     snprintf(path, sizeof path, "assets/weapons/%s.owm", name);
     Clip c = {};
     if (FILE *f = fopen(path, "rb")) {
-        fseek(f, 4 + 8 + 24, SEEK_SET);
+        fseek(f, 4 + 8 + 32, SEEK_SET);
         if (fread(&c, sizeof c, 1, f) != 1) c = {};
         fclose(f);
     }
@@ -76,6 +76,29 @@ int main()
             ev = 0;
             for (int i = 0; i < 10; i++) ev |= step(slideAt(c.travel), false, false);
             Check(!!(ev & EV_READY) == !!empty && !r.needRack && r.slide == 0, "slide home loads the round", name);
+        }
+        // A gun that locks open: the slide stays back, and one tug on it loads the new magazine.
+        {
+            Reload r;
+            int ammo = 0;
+            auto step = [&](Pose hand, bool grab, bool eject) {
+                return r.Step(c, { gun, hand, true, grab, eject, waist, ammo, 1 / 90.0f, true });
+            };
+            for (int i = 0; i < 10; i++) step(away, false, false);
+            Check(r.slide == c.travel, "empty gun locks open", name);
+            step(away, false, true);
+            step({ { 0, 0, 0, 1 }, waist }, true, false);
+            step(at(depth + 0.02f), true, false);
+            Check(step(at(0.005f), true, false) == EV_SEAT && r.slide == c.travel, "stays open with a new magazine", name);
+            step(slideAt(c.travel), false, false);
+            unsigned ev = step(slideAt(c.travel), true, false);
+            Check((ev & EV_SLIDE) && (ev & EV_RACK), "hand finds the locked slide", name);
+            ev = 0;
+            for (int i = 0; i < 10; i++) ev |= step(slideAt(c.travel), false, false);
+            Check((ev & EV_READY) && r.slide < 0.001f + c.travel * 0.3f, "letting go loads the round", name);
+            ammo = 8;
+            for (int i = 0; i < 10; i++) step(away, false, false);
+            Check(r.slide == 0, "closed when loaded", name);
         }
         // Letting go of the magazine loses it; a new one has to be fetched.
         Reload r;

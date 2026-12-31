@@ -3,7 +3,10 @@
 #include <string.h>
 
 enum { PAGE_MAIN, PAGE_BUTTONS };
-enum { ROW_RELOAD, ROW_HAND, ROW_WAIST, ROW_VIBRATION, ROW_BUTTONS, ROW_RECENTRE, ROW_BACK, MAIN_ROWS };
+enum {
+    ROW_RELOAD, ROW_CROSS, ROW_FLASH, ROW_HAND, ROW_WAIST, ROW_DISTANCE, ROW_LINES, ROW_VIBRATION, ROW_BUTTONS,
+    ROW_RECENTRE, ROW_BACK, MAIN_ROWS
+};
 enum { ROW_DEFAULTS = ACT_COUNT, ROW_RETURN, BUTTON_ROWS };
 
 static bool g_open, g_armed;  // armed: the click that opened a page has been let go
@@ -17,7 +20,7 @@ static HFONT g_title, g_text, g_small;
 static int Rows() { return g_page == PAGE_MAIN ? MAIN_ROWS : BUTTON_ROWS; }
 static RECT RowBox(int i)
 {
-    int h = g_page == PAGE_MAIN ? 92 : 66;
+    const int h = 66;
     return { 40, 140 + i * h, kMenuW - 40, 140 + (i + 1) * h - 8 };
 }
 
@@ -83,19 +86,34 @@ static void Paint()
     Text(g_title, RGB(214, 44, 32), { 44, 26, kMenuW, 116 }, DT_LEFT, g_page == PAGE_MAIN ? "VR OPTIONS" : "CONTROLS");
     const char *hint = "";
     if (g_page == PAGE_MAIN) {
-        Row(ROW_RELOAD, "Reload", s.reload == RELOAD_HANDS ? "By hand" : "Point off screen");
+        static const char *const crosses[] = { "Normal", "On the target", "Laser pointer", "Off" };
+        Row(ROW_RELOAD, "Reload", s.reload == RELOAD_HANDS ? "Realistic" : "Arcade");
+        Row(ROW_CROSS, "Crosshair", crosses[s.crosshair]);
+        Row(ROW_FLASH, "Muzzle flash", s.flash ? "On" : "Off");
         Row(ROW_HAND, "Gun hand", hands[s.gunHand]);
         snprintf(text, sizeof text, "-    %+d cm    +", s.waist);
         Row(ROW_WAIST, "Belt height", s.waist ? text : "-    Normal    +");
+        snprintf(text, sizeof text, "-    %d m    +", s.distance);
+        Row(ROW_DISTANCE, "In-game display distance", text);
+        snprintf(text, sizeof text, "%dp", s.lines);
+        Row(ROW_LINES, "Menu and display resolution", text);
         Row(ROW_VIBRATION, "Vibration", s.vibration ? "On" : "Off");
         Row(ROW_BUTTONS, "Controls", ">");
         Row(ROW_RECENTRE, "Recentre view", nullptr);
         Row(ROW_BACK, "Back to the game", nullptr);
         switch (g_hover) {
         case ROW_RELOAD:
-            hint = s.reload == RELOAD_HANDS ? "Drop the magazine, take one from your belt, push it in; rack it if it was empty."
-                                            : "Aim outside the picture and press reload or fire.";
+            hint = s.reload == RELOAD_HANDS ? "Reload drops the clip; your other hand grabs one at the belt. Empty? Pull the slide."
+                                            : "Aim outside the picture and press fire or reload.";
             break;
+        case ROW_CROSS: {
+            static const char *const about[] = { "The game's own crosshair.", "A crosshair that sits on whatever you aim at.",
+                                                 "A laser beam from the gun to whatever you aim at.", "No crosshair at all." };
+            hint = about[s.crosshair];
+            break;
+        }
+        case ROW_DISTANCE: hint = "How far away score, ammo and subtitles float."; break;
+        case ROW_LINES: hint = "Changes the next time you start the game."; break;
         case ROW_WAIST: hint = "Where fresh magazines hang. Click the left or right half."; break;
         case ROW_BUTTONS: hint = "Choose the button for every action."; break;
         }
@@ -131,6 +149,14 @@ static MenuResult Click(int row)
     }
     switch (row) {
     case ROW_RELOAD: s.reload = !s.reload; break;
+    case ROW_CROSS: s.crosshair = (s.crosshair + 1) % 4; break;
+    case ROW_FLASH: s.flash = !s.flash; break;
+    case ROW_DISTANCE: {
+        int d = s.distance + (g_x < kMenuW * 0.78f ? -1 : 1);
+        if (d >= 2 && d <= 12) s.distance = d;
+        break;
+    }
+    case ROW_LINES: s.lines = s.lines == 1080 ? 1440 : 1080; break;
     case ROW_HAND: s.gunHand = (s.gunHand + 1) % 3; break;
     case ROW_WAIST: {
         int w = s.waist + (g_x < kMenuW * 0.78f ? -5 : 5);
@@ -191,3 +217,32 @@ MenuResult MenuUpdate(const Pose &aim, const RawButtons &raw, int gunHand)
 }
 
 const DWORD *MenuPixels() { return g_pixels; }
+
+const DWORD *HintPixels()
+{
+    static HDC dc;
+    static DWORD *pixels;
+    static int shown = -1;
+    if (!dc) {
+        BITMAPINFO bi = {};
+        bi.bmiHeader = { sizeof(BITMAPINFOHEADER), kHintW, -kHintH, 1, 32 };
+        dc = CreateCompatibleDC(nullptr);
+        SelectObject(dc, CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&pixels, nullptr, 0));
+        SelectObject(dc, CreateFontA(-34, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI"));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(236, 184, 60));
+    }
+    int bind = g_settings.bind[ACT_MENU];
+    if (bind != shown) {
+        shown = bind;
+        char button[48], text[96];
+        BindingName(bind, button, sizeof button);
+        snprintf(text, sizeof text, "VR options: %s", button);
+        RECT r = { 0, 0, kHintW, kHintH };
+        FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        DrawTextA(dc, text, -1, &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        GdiFlush();
+        for (int i = 0; i < kHintW * kHintH; i++) pixels[i] |= 0xFF000000;
+    }
+    return pixels;
+}

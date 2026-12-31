@@ -15,10 +15,11 @@ from mathutils.bvhtree import BVHTree
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import kit  # noqa: E402
+import private  # noqa: E402
 import weapons  # noqa: E402
 
 ROOT = HERE.parent.parent
-PARTS = ["body", "magazine", "slide"]
+PARTS = ["body", "magazine", "slide", "bolt"]
 MODELS, PREVIEWS = ROOT / "assets" / "weapons", ROOT / "out" / "previews"
 
 
@@ -86,9 +87,13 @@ def export(name, tris, parts):
     a = kit.ANCHORS
     points = [a.get(k, (0, 0, 0)) for k in ("top", "well", "hold", "slide")]
     anchors = [c * kit.MM for x, y, z in points for c in (x, z, -y)] + [a.get("travel", 0) * kit.MM]
+    mouth = bpy.data.objects.get("muzzle")
+    mouth = [c / kit.MM for c in mouth.location] if mouth else (0, 0, 0)
+    anchors += [c * kit.MM for x, y, z in (mouth, a.get("eject", (0, 0, 0))) for c in (x, z, -y)]
+    anchors += [a.get("cycle", 0) * kit.MM, a.get("cycle_slide", 0)]
     MODELS.mkdir(parents=True, exist_ok=True)
-    data = (b"OWM2" + struct.pack("<2I", len(verts), len(order)) + struct.pack("<6I", *ranges) +
-            struct.pack("<13f", *anchors) + b"".join(verts) + struct.pack(f"<{len(order)}I", *order))
+    data = (b"OWM3" + struct.pack("<2I", len(verts), len(order)) + struct.pack("<8I", *ranges) +
+            struct.pack("<21f", *anchors) + b"".join(verts) + struct.pack(f"<{len(order)}I", *order))
     (MODELS / f"{name}.owm").write_bytes(data)
     size = [max(p[i] for t in tris for p in t[0]) - min(p[i] for t in tris for p in t[0]) for i in range(3)]
     print(f"OWM {name}: {len(tris)} triangles ({', '.join(str(r // 3) for r in ranges[1::2])}), "
@@ -108,7 +113,8 @@ def add(tris, ao, index, verts, order):
             order.append(index[v])
 
 
-def preview(name, tris):
+def preview(name, tris, folder=None):
+    """A quick look in out/previews, or with a folder a finished picture rendered on the processor."""
     scene = bpy.context.scene
     lo = Vector([min(p[i] for t in tris for p in t[0]) for i in range(3)])
     hi = Vector([max(p[i] for t in tris for p in t[0]) for i in range(3)])
@@ -134,8 +140,16 @@ def preview(name, tris):
     engines = [e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items]
     scene.render.engine = next((e for e in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT") if e in engines), engines[0])
     scene.render.resolution_x, scene.render.resolution_y = 800, 450
-    PREVIEWS.mkdir(parents=True, exist_ok=True)
-    scene.render.filepath = str(PREVIEWS / f"{name}.png")
+    if folder:
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 48
+        scene.cycles.use_denoising = True
+        scene.render.image_settings.file_format = "JPEG"
+        scene.render.image_settings.quality = 88
+    folder = folder or PREVIEWS
+    folder.mkdir(parents=True, exist_ok=True)
+    scene.render.filepath = str(folder / f"{name}{scene.render.file_extension}")
     bpy.ops.render.render(write_still=True)
 
 
@@ -147,6 +161,7 @@ def main():
         weapons.ALL[name]()
         bpy.context.view_layer.update()
         bpy.ops.wm.save_as_mainfile(filepath=str(HERE / f"{name}.blend"), compress=True)
+        private.clean_file(HERE / f"{name}.blend")
         tris, parts = collect()
         export(name, tris, parts)
         if "--preview" in args:
@@ -161,4 +176,5 @@ def main():
             preview(name, tris)
 
 
-main()
+if __name__ == "__main__":
+    main()

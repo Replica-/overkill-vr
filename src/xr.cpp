@@ -71,7 +71,7 @@ struct Chain {
     std::vector<ID3D11Texture2D *> images;
     std::vector<ID3D11RenderTargetView *> targets;
 };
-static Chain g_eyeChain[2], g_hudChain, g_canvasChain, g_menuChain;
+static Chain g_eyeChain[2], g_hudChain, g_canvasChain, g_menuChain, g_hintChain;
 
 static bool Ok(XrResult r, const char *what)
 {
@@ -374,10 +374,15 @@ static bool StartHeadset()
     AskRate();
     return MakeChain(&g_eyeChain[0], g_eyeW, g_eyeH) && MakeChain(&g_eyeChain[1], g_eyeW, g_eyeH) &&
            MakeChain(&g_hudChain, sw, sh) && MakeChain(&g_canvasChain, sw, sh) &&
-           MakeChain(&g_menuChain, kMenuW, kMenuH) && MakeActions();
+           MakeChain(&g_menuChain, kMenuW, kMenuH) && MakeChain(&g_hintChain, kHintW, kHintH) && MakeActions();
 }
 
 // ---- one frame ------------------------------------------------------------
+
+static bool g_worn, g_wasOff = true;
+static int g_settle;  // frames until the view is centred on a headset that was just put on
+
+bool XrWorn() { return g_mode == 2 || (g_worn && !g_settle); }
 
 static void PollEvents()
 {
@@ -386,6 +391,13 @@ static void PollEvents()
         if (e.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto s = ((XrEventDataSessionStateChanged *)&e)->state;
             Log("headset session state %d\n", (int)s);
+            // Put on (again): the player may be standing somewhere else now.
+            g_worn = s == XR_SESSION_STATE_FOCUSED;
+            if (s != XR_SESSION_STATE_FOCUSED && s != XR_SESSION_STATE_VISIBLE) g_wasOff = true;
+            if (g_worn && g_wasOff) {
+                g_wasOff = false;
+                g_settle = 90;
+            }
             if (s == XR_SESSION_STATE_READY) {
                 XrSessionBeginInfo b = { XR_TYPE_SESSION_BEGIN_INFO };
                 b.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -499,7 +511,7 @@ static void NextFrame()
         period = st.predictedDisplayPeriod;
         Log("headset runs at %.1f Hz\n", 1e9 / period);
     }
-    if (!g_haveOrigin) Recentre();
+    if (!g_haveOrigin || (g_settle > 0 && --g_settle == 0)) Recentre();
 
     XrViewLocateInfo li = { XR_TYPE_VIEW_LOCATE_INFO };
     li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -535,6 +547,28 @@ static ID3D11Texture2D *Shared(HANDLE h)
     return open[h] = t;
 }
 
+bool XrReadPixel(HANDLE shared, float *value)
+{
+    static ID3D11Texture2D *copy[3];
+    static unsigned n;
+    ID3D11Texture2D *src = Shared(shared);
+    if (!src) return false;
+    if (!copy[0]) {
+        D3D11_TEXTURE2D_DESC d = { 1, 1, 1, 1, DXGI_FORMAT_R32_FLOAT, { 1, 0 }, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ };
+        for (auto &c : copy)
+            if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &c))) return false;
+    }
+    D3D11_MAPPED_SUBRESOURCE m = {};
+    bool ok = n >= 3 && SUCCEEDED(g_ctx->Map(copy[n % 3], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m));
+    if (ok) {
+        *value = *(float *)m.pData;
+        g_ctx->Unmap(copy[n % 3], 0);
+    }
+    g_ctx->CopyResource(copy[n++ % 3], src);
+    g_ctx->Flush();
+    return ok;
+}
+
 static void DrawHands(ID3D11Texture2D *scene, ID3D11RenderTargetView *target, int eye)
 {
     WeaponItem items[kMaxItems];
@@ -567,6 +601,17 @@ static ID3D11Texture2D *MenuTexture()
     return t;
 }
 
+static ID3D11Texture2D *HintTexture()
+{
+    static ID3D11Texture2D *t;
+    if (!t) {
+        D3D11_TEXTURE2D_DESC d = { kHintW, kHintH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 } };
+        if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &t))) return nullptr;
+    }
+    g_ctx->UpdateSubresource(t, 0, nullptr, HintPixels(), kHintW * 4, 0);
+    return t;
+}
+
 static XrCompositionLayerQuad Quad(const Chain &c, float distance, float halfW, float halfH)
 {
     XrCompositionLayerQuad q = { XR_TYPE_COMPOSITION_LAYER_QUAD };
@@ -584,7 +629,7 @@ static void EndFrame(const VrImages &im)
     if (!g_begun) return;
     XrCompositionLayerProjectionView pv[2];
     XrCompositionLayerProjection proj = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
-    XrCompositionLayerQuad quad, menu;
+    XrCompositionLayerQuad quad, menu, hint;
     std::vector<XrCompositionLayerBaseHeader *> layers;
     if (g_render && im.immersive && g_shot.frame.active) {
         bool ok = true;
@@ -602,7 +647,7 @@ static void EndFrame(const VrImages &im)
         if (ok) layers.push_back((XrCompositionLayerBaseHeader *)&proj);
         if (Fill(&g_hudChain, Shared(im.hud), -1)) {
             // Exactly as wide as the game camera sees, so the game's crosshair lines up with the world.
-            static const float d = IniFloat("hud_distance", 6);
+            const float d = (float)g_settings.distance;
             quad = Quad(g_hudChain, d, d * im.tanX, d * im.tanY);
             quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
             layers.push_back((XrCompositionLayerBaseHeader *)&quad);
@@ -610,6 +655,12 @@ static void EndFrame(const VrImages &im)
     } else if (g_render && im.canvas && Fill(&g_canvasChain, Shared(im.canvas), -1)) {
         quad = Quad(g_canvasChain, kCinemaDistance, kCinemaHalfWidth, kCinemaHalfWidth * 9 / 16);
         layers.push_back((XrCompositionLayerBaseHeader *)&quad);
+    }
+    if (g_render && !im.immersive && !MenuIsOpen() && Fill(&g_hintChain, HintTexture(), -1)) {
+        const float half = kCinemaHalfWidth * 0.45f;
+        hint = Quad(g_hintChain, kCinemaDistance, half, half * kHintH / kHintW);
+        hint.pose = To(Compose(g_origin, { { 0, 0, 0, 1 }, { 0, -kCinemaHalfWidth * 0.5625f - half * 0.12f, -kCinemaDistance } }));
+        layers.push_back((XrCompositionLayerBaseHeader *)&hint);
     }
     if (g_render && MenuIsOpen() && MenuPixels() && Fill(&g_menuChain, MenuTexture(), -1)) {
         menu = Quad(g_menuChain, 1, kMenuHalfWidth, kMenuHalfHeight);
@@ -678,7 +729,7 @@ static void SaveTexture(ID3D11Texture2D *src, const char *base, const char *tail
     ID3D11Texture2D *s = nullptr;
     if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &s))) return;
     g_ctx->CopyResource(s, src);
-    D3D11_MAPPED_SUBRESOURCE m;
+    D3D11_MAPPED_SUBRESOURCE m = {};
     if (SUCCEEDED(g_ctx->Map(s, 0, D3D11_MAP_READ, 0, &m))) {
         char path[MAX_PATH];
         snprintf(path, sizeof path, "%s_%s.bmp", base, tail);
@@ -710,6 +761,7 @@ static void SimulateSubmit(const VrImages &im)
         QueryPerformanceCounter(&now);
     }
     if (im.save && MenuIsOpen() && MenuPixels()) SaveTexture(MenuTexture(), im.save, "menu");
+    if (im.save && !im.immersive && HintTexture()) SaveTexture(HintTexture(), im.save, "hint");
     if (!im.immersive || !im.save) return;
     for (int e = 0; e < 2; e++) {
         ID3D11Texture2D *src = Shared(im.eye[e]), *dst = nullptr;
@@ -734,6 +786,7 @@ static void SimulateSubmit(const VrImages &im)
 bool XrStart()
 {
     g_mode = IniInt("vr", 1);
+    SettingsLoad();
     if (g_mode == 2) {
         g_eyeW = g_eyeH = (UINT)IniInt("eye_size", 1440);
         Simulate();

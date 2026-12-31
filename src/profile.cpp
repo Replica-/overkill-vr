@@ -2,7 +2,10 @@
 #include "hooks.h"
 #include "vr.h"
 #include <intrin.h>
+#include <mmsystem.h>
 #include <stdio.h>
+#include <string.h>
+#include <string>
 #include <map>
 #include <mutex>
 
@@ -77,6 +80,49 @@ void ProfileStart()
     o_Sleep = (void(WINAPI *)(DWORD))PatchImport("KERNEL32.dll", "Sleep", 0, (void *)h_Sleep);
     if (!o_Sleep) o_Sleep = Sleep;
     Log("profiling, main thread %lu\n", GetCurrentThreadId());
+}
+
+// Stops the drawing thread a thousand times a second and notes where it is.
+static HANDLE g_thread;
+static DWORD WINAPI Sampler(void *)
+{
+    std::map<std::string, unsigned> where;
+    unsigned n = 0;
+    timeBeginPeriod(1);
+    while (true) {
+        Sleep(1);
+        CONTEXT c = {};
+        c.ContextFlags = CONTEXT_CONTROL;
+        if (SuspendThread(g_thread) == (DWORD)-1) return 0;
+        BOOL ok = GetThreadContext(g_thread, &c);
+        ResumeThread(g_thread);
+        if (!ok) continue;
+        MEMORY_BASIC_INFORMATION m = {};
+        VirtualQuery((void *)c.Eip, &m, sizeof m);
+        char path[MAX_PATH] = "?", key[64];
+        GetModuleFileNameA((HMODULE)m.AllocationBase, path, sizeof path);
+        const char *name = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+        where[name]++;
+        DWORD at = c.Eip - (DWORD)m.AllocationBase;
+        snprintf(key, sizeof key, "%.30s+%lx", name, at & ~0xFFu);
+        where[key]++;
+        if (++n < 5000) continue;
+        std::multimap<unsigned, std::string> order;
+        for (auto &w : where) order.insert({ w.second, w.first });
+        Log("  where the time goes:");
+        int shown = 0;
+        for (auto i = order.rbegin(); i != order.rend() && shown < 34; ++i, shown++) Log(" %s %.1f%%,", i->second.c_str(), i->first * 100.0 / n);
+        Log("\n");
+        where.clear();
+        n = 0;
+    }
+}
+
+void ProfileSamples()
+{
+    if (g_thread) return;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    CreateThread(nullptr, 0, Sampler, nullptr, 0, nullptr);
 }
 
 void ProfileCreate(double ms, IDirect3DTexture9 *texture)
