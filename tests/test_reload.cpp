@@ -1,0 +1,94 @@
+// Plays the hands-on reload with made-up hands, for the geometry of every weapon with a magazine.
+#include <stdio.h>
+#include <string.h>
+#include <initializer_list>
+#include "../src/reload.h"
+
+void Log(const char *, ...) {}
+static int failures;
+static void Check(bool ok, const char *what, const char *gun)
+{
+    if (!ok) { printf("FAIL %s: %s\n", gun, what); failures++; }
+}
+
+static Clip Load(const char *name)
+{
+    char path[260];
+    snprintf(path, sizeof path, "assets/weapons/%s.owm", name);
+    Clip c = {};
+    if (FILE *f = fopen(path, "rb")) {
+        fseek(f, 4 + 8 + 24, SEEK_SET);
+        if (fread(&c, sizeof c, 1, f) != 1) c = {};
+        fclose(f);
+    }
+    return c;
+}
+
+static float Side(Vec3 a) { return Length(a); }
+
+int main()
+{
+    for (const char *name : { "magnum", "gold_magnum", "auto_shotgun", "machine_pistol", "assault_rifle" }) {
+        Clip c = Load(name);
+        Check(c.travel > 0, "has a magazine", name);
+        // Gun held out front, turned and tilted, so that no axis is special.
+        Pose gun = { Mul({ 0, 0.17365f, 0, 0.98481f }, { 0.1305f, 0, 0, 0.99144f }), { 0.1f, -0.25f, -0.45f } };
+        const Vec3 waist = { 0, -0.62f, 0 };
+        Pose away = { { 0, 0, 0, 1 }, { -0.4f, 0.3f, -0.3f } };
+        // The hand pose that puts the magazine a given way out of the well.
+        Vec3 out = c.well - c.top;
+        float depth = Length(out);
+        out = out * (1 / depth);
+        auto at = [&](float along) {
+            Pose mag = Compose(gun, { { 0, 0, 0, 1 }, out * along });
+            Pose local = Reload::InHand(c, { { 0, 0, 0, 1 }, { 0, 0, 0 } });
+            return Compose(mag, Inverse(local));
+        };
+        auto slideAt = [&](float back) { return Compose(gun, { { 0, 0, 0, 1 }, c.slide + Vec3{ 0, 0, back } }); };
+
+        for (int empty = 0; empty < 2; empty++) {
+            Reload r;
+            int ammo = empty ? 0 : 5;
+            auto step = [&](Pose hand, bool grab, bool eject) {
+                return r.Step(c, { gun, hand, true, grab, eject, waist, ammo, 1 / 90.0f });
+            };
+            Check(step(away, false, false) == 0, "quiet at rest", name);
+            unsigned ev = step(away, false, true);
+            Check(ev == EV_EJECT && !r.magIn && r.falling, "button drops the magazine", name);
+            if (ammo) ammo = 1;
+            Check(step(away, false, true) == 0, "held button does nothing more", name);
+            Check(step(away, true, false) == 0 && !r.carrying, "no magazine away from the belt", name);
+            step(away, false, false);
+            Pose belt = { { 0, 0, 0, 1 }, waist + Vec3{ -0.2f, 0.05f, -0.1f } };
+            Check(step(belt, true, false) == EV_TAKE && r.carrying, "magazine from the belt", name);
+            Check(step(at(depth + 0.15f), true, false) == 0 && !r.guiding, "still loose below the gun", name);
+            Vec3 where = r.mag.p - Compose(gun, { { 0, 0, 0, 1 }, out * (depth + 0.15f) }).p;
+            Check(Side(where) < 1e-3f, "magazine drawn where the hand holds it", name);
+            Check(step(at(depth + 0.02f), true, false) == 0 && r.guiding, "top finds the well", name);
+            ev = step(at(0.005f), true, false);
+            Check((ev & EV_SEAT) && r.magIn, "pushing seats it", name);
+            Check(!!(ev & EV_READY) == !empty, "ready at once only with a round in the chamber", name);
+            Check(r.needRack == !!empty, "an empty gun wants to be racked", name);
+            step(slideAt(0), false, false);
+            Check(step(slideAt(0), true, false) == EV_SLIDE, "hand finds the slide", name);
+            Check(step(slideAt(c.travel * 0.5f), true, false) == 0, "half way is not enough", name);
+            Check(step(slideAt(c.travel), true, false) == EV_RACK, "slide all the way back", name);
+            ev = 0;
+            for (int i = 0; i < 10; i++) ev |= step(slideAt(c.travel), false, false);
+            Check(!!(ev & EV_READY) == !!empty && !r.needRack && r.slide == 0, "slide home loads the round", name);
+        }
+        // Letting go of the magazine loses it; a new one has to be fetched.
+        Reload r;
+        auto step = [&](Pose hand, bool grab, bool eject) {
+            return r.Step(c, { gun, hand, true, grab, eject, waist, 0, 1 / 90.0f });
+        };
+        step(away, false, true);
+        step({ { 0, 0, 0, 1 }, waist }, true, false);
+        step(away, false, false);
+        Check(!r.carrying && !r.magIn && r.falling, "a dropped magazine is gone", name);
+        step(at(0.005f), true, false);
+        Check(!r.magIn, "an empty hand loads nothing", name);
+    }
+    printf(failures ? "%d failed\n" : "reload: all passed\n", failures);
+    return failures != 0;
+}
