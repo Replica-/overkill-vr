@@ -122,7 +122,7 @@ struct Reload {
             ev |= EV_SLIDE;
         } else if (press && !magIn && !carrying) {
             Vec3 d = in.hand.p - in.waist;
-            if (fabsf(d.y) < 0.22f && sqrtf(d.x * d.x + d.z * d.z) < 0.45f) {
+            if (d.y < 0.25f && d.y > -0.45f && sqrtf(d.x * d.x + d.z * d.z) < 0.45f) {
                 carrying = true;
                 guiding = false;
                 ev |= EV_TAKE;

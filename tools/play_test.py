@@ -169,5 +169,8 @@ def back():
     capture()
 
 
+if sys.argv[-1] == "trigger":   # grab with the trigger in place of the grip
+    GRIP = TRIGGER
+    sys.argv.pop()
 {"reload": reload, "point": point, "menu": menu, "pause": pause, "empty": empty, "shoot": shoot, "back": back}[sys.argv[1]](*sys.argv[2:])
 print(",".join(shots) + "|" + ";".join(["0.02:none", "0.02:R 0.16 -0.18 -0.42 0 0"] + events))

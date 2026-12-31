@@ -211,9 +211,10 @@ static void AddTwin(Dev *dev, IDirect3DTexture9 *game, UINT w, UINT h, D3DFORMAT
     g_twinOf[game] = g_twinOf[s] = g_twinOf[t->surf[0]] = g_twinOf[t->surf[1]] = t;
     s->Release();
     if (t->kind == CANVAS) {
-        g_canvas = t;
+        // The game sometimes makes a second one, as large as its window. The one it draws to counts.
+        if (!g_canvas) g_canvas = t;
         for (int i = 0; i < 2; i++)
-            MakeTarget(dev, g_eyeW, g_eyeH, D3DFMT_A8R8G8B8, true, &g_finalTex[i], &g_finalSurf[i], &g_finalShare[i]);
+            if (!g_finalSurf[i]) MakeTarget(dev, g_eyeW, g_eyeH, D3DFMT_A8R8G8B8, true, &g_finalTex[i], &g_finalSurf[i], &g_finalShare[i]);
     }
     Log("twin %s %ux%u -> %ux%u\n", t->kind == SCENE ? "scene" : t->kind == CANVAS ? "canvas" : "post", w, h,
         t->rw, t->rh);
@@ -618,6 +619,11 @@ static void MeasureAim(Dev *dev)
 
 template <class F> static HRESULT DrawCanvas(Dev *dev, F draw)
 {
+    if (g_canvas != g_game.twin) {
+        g_canvas = g_game.twin;
+        g_hudOld = true;
+        Log("the game draws its screen at %ux%u\n", g_canvas->w, g_canvas->h);
+    }
     if (g_hudOld) {
         // The game paints its scene over the old picture and never clears it; this layer has no scene.
         g_hudOld = false;
@@ -1331,6 +1337,13 @@ HOOKED(HRESULT, CreateDevice, IDirect3D9 *d3d, UINT a, D3DDEVTYPE t, HWND w, DWO
     // Other programs should not take the processor in the middle of a frame.
     if (g_vr) SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     InputStart(w);
+    if (g_vr && IniInt("test_canvas", 0)) {  // as if the game had made another screen
+        for (UINT width : { 1920u, 2560u }) {
+            static IDirect3DTexture9 *extra[2];
+            dev->CreateTexture(width, width * 9 / 16, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                               &extra[width > 2000], nullptr);
+        }
+    }
     if (IniInt("profile", 0)) ProfileStart();
     return hr;
 }

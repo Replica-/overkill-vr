@@ -244,10 +244,24 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
         Add(gun.model, PART_BOLT, held, open ? action.travel : moved.bolt);
         return;
     }
-    ReloadInput in = { held, frame.grip[other], frame.hand[other], Pressed(raw, ACT_GRAB, h), out->reload,
+    // While there is something to grab the free hand's trigger does it too, and throws no grenade.
+    static bool grabBefore, triggerGrabs;
+    bool trigger = raw.down[other][B_TRIGGER];
+    if (!trigger) triggerGrabs = false;
+    else if (!r.magIn || r.carrying || open) triggerGrabs = true;
+    if (triggerGrabs && g_settings.bind[ACT_GRENADE] == B_COUNT + B_TRIGGER) out->grenade = false;
+    bool grab = Pressed(raw, ACT_GRAB, h) || triggerGrabs;
+    ReloadInput in = { held, frame.grip[other], frame.hand[other], grab, out->reload,
                        (frame.eye[0].p + frame.eye[1].p) * 0.5f + Vec3{ 0, -0.62f + g_settings.waist * 0.01f, 0 },
                        gun.ammo, dt, action.slide > 0 };
-    Handle(r.Step(c, in), h, gun);
+    unsigned happened = r.Step(c, in);
+    if (grab && !grabBefore && !r.carrying && !r.slideHeld) {
+        Vec3 d = in.hand.p - in.waist;
+        Log("grabbed nothing: %.2f m above the belt, %.2f m from the body, clip %s\n", d.y, sqrtf(d.x * d.x + d.z * d.z),
+            r.magIn ? "in" : "out");
+    }
+    grabBefore = grab;
+    Handle(happened, h, gun);
     ammoBefore = GameHeld().ammo;  // rounds taken out by hand were not fired
     Add(gun.model, PART_BODY, held);
     Add(gun.model, PART_SLIDE, held, fmaxf(r.slide, moved.slide));

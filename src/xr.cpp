@@ -484,7 +484,7 @@ static void ReadControllers()
         g_frame.grip[h] = Compose(back, grip);
         XrVector2f s = Stick(h);
         d[B_TRIGGER] = past(d[B_TRIGGER], Float(g_trigger, h), 0.55f, 0.35f);
-        d[B_GRIP] = past(d[B_GRIP], Float(g_squeeze, h), 0.35f, 0.15f);
+        d[B_GRIP] = past(d[B_GRIP], Float(g_squeeze, h), 0.10f, 0.04f);
         d[B_A] = Bool(g_a, h);
         d[B_B] = Bool(g_b, h);
         d[B_STICK_UP] = past(d[B_STICK_UP], s.y, 0.7f, 0.4f);
