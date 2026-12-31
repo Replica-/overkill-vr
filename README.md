@@ -13,7 +13,8 @@ laser) have only been tried with a simulated headset.
 
 1. Run `overkill-vr-setup.exe`. It finds the game through Steam. It stops if another mod already uses `d3d9.dll`.
 2. Start SteamVR.
-3. Start *House of the Dead Overkill VR* from the desktop or the Start menu. It opens the House of the Dead menu; the
+3. Start *House of the Dead Overkill VR* from the desktop or the Start menu. A loading screen stays
+   up for about 20 seconds, then the House of the Dead menu opens; the
    Start menu also has a shortcut for each of the nine levels.
 
 Without a headset the game stays flat. While the mod is installed, starting the game from Steam uses the headset as
@@ -118,6 +119,8 @@ crosshair. The `.blend` files are beside it; `export_weapons.py` writes the `ass
 - `scripts\test.ps1`: reload logic and stereo maths, without the game. It also runs `tests\test_installer.ps1` if
   the installer has been built: installs into a mock game folder and out again.
 - `tools\run_test.ps1`: runs the game hidden, silent and with a simulated headset; pictures and log go to `out\`.
+- `scripts\build_fake_runtime.ps1`, then `run_test.ps1 -Settings 'vr=1 runtime=<repo>\build\fake_runtime.dll'`: the real
+  OpenXR code against a stand-in for SteamVR; `build\fake_runtime.log` lists broken rules and stand-stills.
 - `tools\play_test.ps1 'reload magnum' -Settings 'reload=1'`: simulated hands play a scene (`reload <weapon>`,
   `empty <weapon> <shots>`, `shoot <shots>`, `point`, `pause`, `menu`). `effect_time=10` slows down flash, slide and cases.
 - `tools\fps_test.ps1 -Level 5 -Hz 120`: frame rate and game speed, with a log of what else uses the graphics card.

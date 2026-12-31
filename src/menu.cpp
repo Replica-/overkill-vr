@@ -225,6 +225,27 @@ MenuResult MenuUpdate(const Pose &aim, const RawButtons &raw, int gunHand)
 
 const DWORD *MenuPixels() { return g_pixels; }
 
+const DWORD *LoadingPixels()
+{
+    static DWORD *pixels;
+    if (pixels) return pixels;
+    BITMAPINFO bi = {};
+    bi.bmiHeader = { sizeof(BITMAPINFOHEADER), kLoadW, -kLoadH, 1, 32 };
+    HDC dc = CreateCompatibleDC(nullptr);
+    SelectObject(dc, CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&pixels, nullptr, 0));
+    SetBkMode(dc, TRANSPARENT);
+    auto line = [&](int size, int weight, COLORREF colour, RECT r, const char *text) {
+        SelectObject(dc, CreateFontA(-size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI"));
+        SetTextColor(dc, colour);
+        DrawTextA(dc, text, -1, &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    };
+    line(92, FW_BLACK, RGB(214, 44, 32), { 0, 10, kLoadW, 150 }, "OVERKILL VR");
+    line(44, FW_SEMIBOLD, RGB(236, 184, 60), { 0, 160, kLoadW, 240 }, "Loading...");
+    GdiFlush();
+    for (int i = 0; i < kLoadW * kLoadH; i++) pixels[i] |= 0xFF000000;
+    return pixels;
+}
+
 const DWORD *HintPixels()
 {
     static HDC dc;

@@ -12,7 +12,9 @@
 #include <dxgi.h>
 #include <stdio.h>
 #include <string.h>
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #define XR_USE_PLATFORM_WIN32
@@ -71,7 +73,7 @@ struct Chain {
     std::vector<ID3D11Texture2D *> images;
     std::vector<ID3D11RenderTargetView *> targets;
 };
-static Chain g_eyeChain[2], g_hudChain, g_canvasChain, g_menuChain, g_hintChain;
+static Chain g_eyeChain[2], g_hudChain, g_canvasChain, g_menuChain, g_hintChain, g_loadChain;
 
 static bool Ok(XrResult r, const char *what)
 {
@@ -114,7 +116,9 @@ static bool LoadRuntime()
 {
     char manifest[MAX_PATH] = "", path[MAX_PATH * 2];
     DWORD size = sizeof manifest;
-    if (RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Khronos\\OpenXR\\1", "ActiveRuntime", RRF_RT_REG_SZ, nullptr,
+    char other[MAX_PATH] = "";
+    IniText("runtime", other, sizeof other);  // tests: a stand-in for SteamVR
+    if (!other[0] && RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Khronos\\OpenXR\\1", "ActiveRuntime", RRF_RT_REG_SZ, nullptr,
                      manifest, &size)) {
         Log("no 32-bit OpenXR runtime is registered\n");
         return false;
@@ -128,11 +132,11 @@ static bool LoadRuntime()
     size_t k = text.find("\"library_path\"");
     size_t a = k == std::string::npos ? k : text.find('"', text.find(':', k));
     size_t b = a == std::string::npos ? a : text.find('"', a + 1);
-    if (b == std::string::npos) {
+    if (b == std::string::npos && !other[0]) {
         Log("cannot read %s\n", manifest);
         return false;
     }
-    std::string lib = text.substr(a + 1, b - a - 1);
+    std::string lib = other[0] ? other : text.substr(a + 1, b - a - 1);
     for (size_t i; (i = lib.find("\\\\")) != std::string::npos;) lib.erase(i, 1);
     if (lib.size() > 1 && lib[1] == ':') {
         snprintf(path, sizeof path, "%s", lib.c_str());
@@ -376,7 +380,8 @@ static bool StartHeadset()
     AskRate();
     return MakeChain(&g_eyeChain[0], g_eyeW, g_eyeH) && MakeChain(&g_eyeChain[1], g_eyeW, g_eyeH) &&
            MakeChain(&g_hudChain, sw, sh) && MakeChain(&g_canvasChain, sw, sh) &&
-           MakeChain(&g_menuChain, kMenuW, kMenuH) && MakeChain(&g_hintChain, kHintW, kHintH) && MakeActions();
+           MakeChain(&g_menuChain, kMenuW, kMenuH) && MakeChain(&g_hintChain, kHintW, kHintH) &&
+           MakeChain(&g_loadChain, kLoadW, kLoadH) && MakeActions();
 }
 
 // ---- one frame ------------------------------------------------------------
@@ -502,15 +507,19 @@ static void ReadControllers()
     }
 }
 
-static void NextFrame()
+// The game stops for seconds while it loads. The headset wants pictures all the time, so a thread of its own
+// takes over then: OpenXR's frames and the Direct3D 11 context belong to whoever holds this lock.
+static std::recursive_mutex g_lock;
+static std::atomic<DWORD> g_submitted;  // GetTickCount of the game's last frame; 0: none yet
+
+static bool Begin()
 {
     PollEvents();
     g_begun = false;
-    g_frame.active = false;
-    if (!g_running || g_lost) return;
+    if (!g_running || g_lost) return false;
     XrFrameState st = { XR_TYPE_FRAME_STATE };
-    if (!Ok(xrWaitFrame(g_session, nullptr, &st), "WaitFrame")) return;
-    if (!Ok(xrBeginFrame(g_session, nullptr), "BeginFrame")) return;
+    if (!Ok(xrWaitFrame(g_session, nullptr, &st), "WaitFrame")) return false;
+    if (!Ok(xrBeginFrame(g_session, nullptr), "BeginFrame")) return false;
     g_begun = true;
     g_render = st.shouldRender;
     g_time = st.predictedDisplayTime;
@@ -525,6 +534,13 @@ static void NextFrame()
         sum = frames = 0;
     }
     if (!g_haveOrigin || (g_settle > 0 && --g_settle == 0)) Recentre();
+    return true;
+}
+
+static void NextFrame()
+{
+    g_frame.active = false;
+    if (!Begin()) return;
 
     XrViewLocateInfo li = { XR_TYPE_VIEW_LOCATE_INFO };
     li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -562,6 +578,7 @@ static ID3D11Texture2D *Shared(HANDLE h)
 
 bool XrReadPixel(HANDLE shared, float *value)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_lock);
     static ID3D11Texture2D *copy[3];
     static unsigned n;
     ID3D11Texture2D *src = Shared(shared);
@@ -637,14 +654,52 @@ static XrCompositionLayerQuad Quad(const Chain &c, float distance, float halfW, 
     return q;
 }
 
+// What was shown last; it can be shown again without drawing.
+static XrCompositionLayerProjectionView g_pv[2];
+static XrCompositionLayerProjection g_projLayer;
+static XrCompositionLayerQuad g_quadLayer, g_menuLayer, g_hintLayer, g_loadLayer;
+static std::vector<XrCompositionLayerBaseHeader *> g_layers;
+
+static void ShowLayers()
+{
+    XrFrameEndInfo ei = { XR_TYPE_FRAME_END_INFO };
+    ei.displayTime = g_time;
+    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    ei.layerCount = g_render ? (uint32_t)g_layers.size() : 0;
+    ei.layers = g_layers.data();
+    Ok(xrEndFrame(g_session, &ei), "EndFrame");
+    g_begun = false;
+}
+
+static void LayLoading()
+{
+    static ID3D11Texture2D *t;
+    static bool filled;
+    g_layers.clear();
+    if (!t) {
+        D3D11_TEXTURE2D_DESC d = { kLoadW, kLoadH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 } };
+        if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &t))) return;
+        g_ctx->UpdateSubresource(t, 0, nullptr, LoadingPixels(), kLoadW * 4, 0);
+        Log("loading screen shown\n");
+    }
+    if (!filled) filled = Fill(&g_loadChain, t, -1);
+    if (!filled) return;
+    g_loadLayer = Quad(g_loadChain, 2, 0.8f, 0.8f * kLoadH / kLoadW);
+    g_layers.push_back((XrCompositionLayerBaseHeader *)&g_loadLayer);
+}
+
 static void EndFrame(const VrImages &im)
 {
     if (!g_begun) return;
-    XrCompositionLayerProjectionView pv[2];
-    XrCompositionLayerProjection proj = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
-    XrCompositionLayerQuad quad, menu, hint;
-    std::vector<XrCompositionLayerBaseHeader *> layers;
-    if (g_render && im.immersive && g_shot.frame.active) {
+    auto &pv = g_pv;
+    auto &proj = g_projLayer;
+    auto &quad = g_quadLayer, &menu = g_menuLayer, &hint = g_hintLayer;
+    auto &layers = g_layers;
+    proj = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+    layers.clear();
+    if (g_render && im.loading) {
+        LayLoading();
+    } else if (g_render && im.immersive && g_shot.frame.active) {
         bool ok = true;
         for (int e = 0; e < 2; e++) {
             ok &= Fill(&g_eyeChain[e], Shared(im.eye[e]), e);
@@ -669,7 +724,7 @@ static void EndFrame(const VrImages &im)
         quad = Quad(g_canvasChain, kCinemaDistance, kCinemaHalfWidth, kCinemaHalfWidth * 9 / 16);
         layers.push_back((XrCompositionLayerBaseHeader *)&quad);
     }
-    if (g_render && !im.immersive && !MenuIsOpen() && Fill(&g_hintChain, HintTexture(), -1)) {
+    if (g_render && !im.immersive && !im.loading && !MenuIsOpen() && Fill(&g_hintChain, HintTexture(), -1)) {
         const float half = kCinemaHalfWidth * 0.45f;
         hint = Quad(g_hintChain, kCinemaDistance, half, half * kHintH / kHintW);
         hint.pose = To(Compose(g_origin, { { 0, 0, 0, 1 }, { 0, -kCinemaHalfWidth * 0.5625f - half * 0.12f, -kCinemaDistance } }));
@@ -680,12 +735,27 @@ static void EndFrame(const VrImages &im)
         menu.pose = To(Compose(g_origin, MenuPose()));
         layers.push_back((XrCompositionLayerBaseHeader *)&menu);
     }
-    XrFrameEndInfo ei = { XR_TYPE_FRAME_END_INFO };
-    ei.displayTime = g_time;
-    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    ei.layerCount = (uint32_t)layers.size();
-    ei.layers = layers.data();
-    Ok(xrEndFrame(g_session, &ei), "EndFrame");
+    ShowLayers();
+}
+
+static DWORD WINAPI KeepShowing(void *)
+{
+    while (!g_lost) {
+        Sleep(4);
+        DWORD last = g_submitted;
+        if (last && (int)(GetTickCount() - last) < 150) continue;  // the game keeps up
+        if (!g_lock.try_lock()) continue;
+        std::lock_guard<std::recursive_mutex> hold(g_lock, std::adopt_lock);
+        if (g_submitted != last) continue;
+        if (!g_begun) {
+            Begin();
+            continue;
+        }
+        if (!last && g_render) LayLoading();  // no picture from the game yet
+        ShowLayers();
+        Begin();
+    }
+    return 0;
 }
 
 // ---- simulator ------------------------------------------------------------
@@ -812,6 +882,7 @@ bool XrStart()
     }
     WeaponsStart(g_dev, g_ctx, g_eyeW, g_eyeH);
     HandsStart();
+    if (g_mode == 1 && IniInt("loading_screen", 1)) CreateThread(nullptr, 0, KeepShowing, nullptr, 0, nullptr);
     return true;
 }
 
@@ -826,6 +897,7 @@ const VrButtons &XrButtons() { return g_buttons; }
 
 void XrSubmit(const VrImages &images)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_lock);
     g_immersive = images.immersive;
     auto current = g_shot;
     current.frame = g_frame;
@@ -839,8 +911,13 @@ void XrSubmit(const VrImages &images)
         return;
     }
     if (g_lost) return;
+    if (!g_submitted) Log("the game's first picture\n");
+    DWORD last = g_submitted;
+    int gap = (int)(GetTickCount() - last);
+    if (last && gap > 500) Log("the game stopped for %.1f s\n", gap / 1000.0);
     EndFrame(images);
     NextFrame();
+    g_submitted = GetTickCount() | 1;
 }
 
 void XrHaptic(int hand, float strength, float seconds)

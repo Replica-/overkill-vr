@@ -40,7 +40,7 @@ void Log(const char *fmt, ...)
 }
 
 // Test settings, when there are any, come before the user's.
-static void IniText(const char *key, char *text, DWORD size)
+void IniText(const char *key, char *text, DWORD size)
 {
     text[0] = 0;
     if (g_testIni[0]) GetPrivateProfileStringA("overkill_vr", key, "", text, size, g_testIni);
@@ -868,12 +868,16 @@ static bool KeepShot(Dev *dev, bool immersive)
     return before.full;
 }
 
+// The headset shows the loading screen until the House of the Dead menu is there.
+static bool g_menuDone = strstr(GetCommandLineA(), "worldname:") != nullptr, g_cover = !g_menuDone;
+
 // The game always opens its Typing menu; House of the Dead has its own, one press away. Looks at a
 // small copy of the picture for the two logos of the Typing menu (82 and 25 or more points match
-// there, none on other screens) and presses the entry, once. Only in VR, however the game was started.
+// there, none on other screens) and presses the entry, once; before that it clicks the company logos away.
+// Only in VR, however the game was started.
 static void OpenShootingMenu(Dev *dev)
 {
-    static bool done = strstr(GetCommandLineA(), "worldname:") != nullptr;
+    static bool &done = g_menuDone;
     static int tries;
     static IDirect3DSurface9 *mini, *sys;
     if (done || g_frame % 45) return;
@@ -900,6 +904,9 @@ static void OpenShootingMenu(Dev *dev)
         Log("opening the House of the Dead menu\n");
     } else if (tries) {
         done = true;  // from here on the menus are the player's
+        Log("House of the Dead menu reached\n");
+    } else if (g_cover && g_frame % 90 == 0) {
+        InputClick(0.5f, 0.02f);  // nothing of any menu is there
     }
 }
 
@@ -920,6 +927,9 @@ static void FinishVrFrame(Dev *dev)
     im.hud = late ? g_shots[!g_shotNow].share[2] : g_canvas->share[1];
     im.canvas = g_canvas->share[0];
     im.immersive = immersive;
+    static double coverStart = Now();
+    if (g_cover && (g_menuDone || immersive || Now() - coverStart > 60000)) g_cover = false;
+    im.loading = g_cover;
     im.tanX = g_proj.valid ? 1 / g_proj.a : 1;
     im.tanY = g_proj.valid ? 1 / g_proj.b : 0.5625f;
     im.save = g_saveBase[0] ? g_saveBase : nullptr;
@@ -951,7 +961,7 @@ static void FinishVrFrame(Dev *dev)
     g_eyeImage = false;
     g_hudOld = true;
     if (g_proj.valid) UpdateEyes();
-    InputFrame(XrFrame(), XrButtons(), g_proj.a, g_proj.b, g_immersive);
+    InputFrame(XrFrame(), g_cover ? VrButtons() : XrButtons(), g_proj.a, g_proj.b, g_immersive);
 }
 
 HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const RGNDATA *r)
@@ -992,6 +1002,9 @@ HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const R
     g_msPresent += Now() - before;
     if (g_vr) FinishVrFrame(dev);
     g_frame++;
+    static IDirect3DTexture9 *extra;
+    if (g_vr && g_frame == 30 && IniInt("test_canvas", 0))  // tests: the game sometimes makes a second screen
+        dev->CreateTexture(2560, 1440, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &extra, nullptr);
     static double mark = Now();
     if (g_frame % 120 == 0) {
         double ms = (Now() - mark) / 120;
@@ -1337,13 +1350,6 @@ HOOKED(HRESULT, CreateDevice, IDirect3D9 *d3d, UINT a, D3DDEVTYPE t, HWND w, DWO
     // Other programs should not take the processor in the middle of a frame.
     if (g_vr) SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     InputStart(w);
-    if (g_vr && IniInt("test_canvas", 0)) {  // as if the game had made another screen
-        for (UINT width : { 1920u, 2560u }) {
-            static IDirect3DTexture9 *extra[2];
-            dev->CreateTexture(width, width * 9 / 16, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
-                               &extra[width > 2000], nullptr);
-        }
-    }
     if (IniInt("profile", 0)) ProfileStart();
     return hr;
 }

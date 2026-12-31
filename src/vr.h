@@ -6,6 +6,7 @@
 #include <math.h>
 
 void Log(const char *fmt, ...);
+void IniText(const char *key, char *text, DWORD size);
 int IniInt(const char *key, int fallback);
 float IniFloat(const char *key, float fallback);
 void ScreenSize(UINT *w, UINT *h);  // of the HUD and the cinema screen; the game itself uses 1920x1080
@@ -58,6 +59,7 @@ struct VrImages {
     HANDLE hud;        // transparent HUD, premultiplied alpha
     HANDLE canvas;     // the game's complete flat picture
     bool immersive;    // false: show the canvas on a cinema screen
+    bool loading;      // show the loading screen instead
     bool late;         // these are the pictures of the frame before
     float tanX, tanY;  // half-angle tangents of the game camera
     const char *save;  // tests: write the finished eye images to <save>_left.bmp, _right.bmp

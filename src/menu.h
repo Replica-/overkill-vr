@@ -15,4 +15,6 @@ const Pose &MenuPose();                    // centre of the panel, facing the pl
 // aim: ray of the pointing hand; gunHand: whose trigger clicks
 MenuResult MenuUpdate(const Pose &aim, const RawButtons &raw, int gunHand);
 const DWORD *MenuPixels();                 // BGRA, kMenuW x kMenuH
+const int kLoadW = 1024, kLoadH = 256;     // shown until the game has a picture
+const DWORD *LoadingPixels();              // BGRA, kLoadW x kLoadH
 const DWORD *HintPixels();                 // BGRA, kHintW x kHintH: how to get here
