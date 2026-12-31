@@ -107,7 +107,7 @@ struct Twin {
 };
 
 static std::map<void *, Twin *> g_twinOf;  // by game texture, game surface and copy surface
-static std::map<unsigned, IDirect3DSurface9 *> g_depth;
+static std::map<std::pair<unsigned, IDirect3DSurface9 *>, IDirect3DSurface9 *> g_depth;  // (size and eye, the game's own)
 static Twin *g_canvas;
 static IDirect3DTexture9 *g_finalTex[2];
 static IDirect3DSurface9 *g_finalSurf[2];
@@ -157,10 +157,10 @@ static float g_aimDistance;
 
 float AimDistance() { return g_aimDistance; }
 
-static IDirect3DSurface9 *DepthFor(Dev *dev, UINT w, UINT h, int side)
+static IDirect3DSurface9 *DepthFor(Dev *dev, UINT w, UINT h, int side, IDirect3DSurface9 *own = nullptr)
 {
-    IDirect3DSurface9 *&s = g_depth[(w << 17) | (h << 1) | side];
-    if (!s && !side && w == 2 * g_eyeW && h == g_eyeH && IniInt("aim_depth", 1)) {  // one that a shader can read, to find what the gun points at
+    IDirect3DSurface9 *&s = g_depth[{ (w << 17) | (h << 1) | side, own }];
+    if (!s && !g_depthTex && !side && w == 2 * g_eyeW && h == g_eyeH && IniInt("aim_depth", 1)) {  // one that a shader can read, to find what the gun points at
         if (SUCCEEDED(o_CreateTexture(dev, w, h, 1, D3DUSAGE_DEPTHSTENCIL, (D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'),
                                       D3DPOOL_DEFAULT, &g_depthTex, nullptr)))
             g_depthTex->GetSurfaceLevel(0, &s);
@@ -280,7 +280,7 @@ static void Bind(Dev *dev, IDirect3DSurface9 *rt, IDirect3DSurface9 *ds, UINT w,
 static void BindTwin(Dev *dev, Twin *t, int side)
 {
     if (t->kind == SCENE) {
-        Bind(dev, t->wide, DepthFor(dev, 2 * t->rw, t->rh, 0), t->w, t->h, t->rw, t->rh, side * t->rw);
+        Bind(dev, t->wide, DepthFor(dev, 2 * t->rw, t->rh, 0, g_game.ds), t->w, t->h, t->rw, t->rh, side * t->rw);
         t->fresh = true;
         return;
     }
@@ -366,9 +366,66 @@ static void GameMatrix(Dev *dev)
     g_bound.wvpStale = false;
 }
 
+// For every puddle the game copies the whole scene to a second target, then draws the puddle with it. As long as
+// only such surfaces were drawn since the last copy, that one still does: they lie beside each other.
+static struct {
+    Twin *from, *to;
+    IDirect3DPixelShader9 *ps;
+    bool good;       // `to` holds the scene as it was before the first puddle
+    bool held;       // the game cleared `to` since; not done yet
+    DWORD flags, stencil;
+    D3DCOLOR colour;
+    float z;
+} g_copy;
+static bool g_oneTriangle;  // this draw is a single triangle from memory: how the game covers a whole target
+static unsigned g_saved;    // copies left out since the last fps line
+
+static void ClearAll(Dev *dev, Twin *t, DWORD flags, D3DCOLOR c, float z, DWORD stencil)
+{
+    BindTwin(dev, t, 0);
+    View(dev, { 0, 0, 2 * t->rw, t->rh, 0, 1 });
+    o_Clear(dev, 0, nullptr, flags, c, z, stencil);
+}
+
+static void EndCopy(Dev *dev)
+{
+    if (g_copy.held) ClearAll(dev, g_copy.to, g_copy.flags, g_copy.colour, g_copy.z, g_copy.stencil);
+    g_copy.held = g_copy.good = false;
+}
+
+// Before a draw to t. True: leave it out, its result is there already.
+static bool SameCopy(Dev *dev, Twin *t)
+{
+    static const bool on = IniInt("one_copy", 1) != 0;
+    Twin *from = g_game.texTwin[0];
+    if (on && g_oneTriangle && t->kind == SCENE && from && from != t && from->kind == SCENE) {
+        IDirect3DPixelShader9 *ps = nullptr;
+        dev->GetPixelShader(&ps);
+        if (ps) ps->Release();
+        if (g_copy.good && g_copy.held && g_copy.to == t && g_copy.from == from && g_copy.ps == ps) {
+            g_copy.held = false;
+            g_saved++;
+            return true;
+        }
+        EndCopy(dev);
+        g_copy.from = from;
+        g_copy.to = t;
+        g_copy.ps = ps;
+        g_copy.good = true;
+        return false;
+    }
+    if (!g_copy.good) return false;
+    if (t == g_copy.from && !g_copy.held)
+        for (DWORD i = 0; i < 16; i++)
+            if (g_game.texTwin[i] == g_copy.to && (SlotsRead(dev) >> i & 1)) return false;  // a puddle
+    if (t == g_copy.from || t == g_copy.to || g_copy.held) EndCopy(dev);
+    return false;
+}
+
 template <class F> static HRESULT DrawScene(Dev *dev, F draw)
 {
     Twin *t = g_game.twin;
+    if (SameCopy(dev, t)) return D3D_OK;
     bool move = false;
     if (t->kind == SCENE && IsPerspective(g_game.wvp)) {
         g_perspectiveDraws++;
@@ -749,6 +806,7 @@ static void ReadShadow(Dev *dev)
     dev->GetViewport(&g_game.vp);
     g_bound = {};
     g_bound.wvpStale = true;
+    g_copy = {};
 }
 
 HOOKED(HRESULT, Reset, Dev *dev, D3DPRESENT_PARAMETERS *pp)
@@ -892,6 +950,13 @@ static void FinishVrFrame(Dev *dev)
 
 HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const RGNDATA *r)
 {
+    if (g_vr) EndCopy(dev);
+    static double lastFrame, worst;
+    static unsigned slow;  // frames too long for 90 Hz
+    double took = lastFrame ? Now() - lastFrame : 0;
+    lastFrame = Now();
+    worst = took > worst ? took : worst;
+    slow += took > 1000 / 90.0 + 0.5;
     char path[MAX_PATH];
     if (g_trace) {
         fclose(g_trace);
@@ -924,10 +989,11 @@ HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const R
     static double mark = Now();
     if (g_frame % 120 == 0) {
         double ms = (Now() - mark) / 120;
-        Log("frame %u: %.1f fps, %.2f ms = gpu wait %.2f + present %.2f + rest %.2f (aim %.2f, draws %.2f for %u, %u copies)\n", g_frame, 1000 / ms, ms,
-            g_msGpu / 120, g_msPresent / 120, ms - (g_msGpu + g_msPresent) / 120, g_msAim / 120, g_msDraw / 120, g_drawn / 120, g_splits / 120);
+        Log("frame %u: %.1f fps, %.2f ms = gpu wait %.2f + present %.2f + rest %.2f (aim %.2f, draws %.2f for %u, %u copies, %u left out) worst %.1f ms, %u slow\n", g_frame, 1000 / ms, ms,
+            g_msGpu / 120, g_msPresent / 120, ms - (g_msGpu + g_msPresent) / 120, g_msAim / 120, g_msDraw / 120, g_drawn / 120, g_splits / 120, g_saved / 120, worst, slow);
+        worst = slow = 0;
         g_msGpu = g_msPresent = g_msAim = g_msDraw = 0;
-        g_drawn = g_splits = 0;
+        g_drawn = g_splits = g_saved = 0;
         ProfileReport();
         mark = Now();
     }
@@ -1075,6 +1141,7 @@ static HRESULT STDMETHODCALLTYPE h_StretchRect(Dev *dev, IDirect3DSurface9 *s, c
     TraceSurface("stretch-to", 0, d);
     Twin *ts = g_vr ? Find(s) : nullptr, *td = g_vr ? Find(d) : nullptr;
     if (!ts && !td) return o_StretchRect(dev, s, sr, d, dr, f);
+    EndCopy(dev);
     HRESULT hr = D3D_OK;
     for (int e = 0; e < (td && td->kind != CANVAS && g_immersive ? 2 : 1); e++)
     {
@@ -1133,9 +1200,17 @@ static HRESULT STDMETHODCALLTYPE h_Clear(Dev *dev, DWORD n, const D3DRECT *r, DW
     HRESULT hr = D3D_OK;
     for (int e = 0; e < 2; e++) {
         if (t->kind == SCENE && !g_game.vp.X && !g_game.vp.Y && g_game.vp.Width == t->w && g_game.vp.Height == t->h) {
-            BindTwin(dev, t, 0);
-            View(dev, { 0, 0, 2 * t->rw, t->rh, 0, 1 });
-            return o_Clear(dev, 0, nullptr, flags, c, z, st);
+            if (g_copy.good && t == g_copy.to && (flags & D3DCLEAR_TARGET)) {
+                g_copy.held = true;
+                g_copy.flags = flags;
+                g_copy.colour = c;
+                g_copy.z = z;
+                g_copy.stencil = st;
+                return D3D_OK;
+            }
+            if (g_copy.good && t == g_copy.from) EndCopy(dev);
+            ClearAll(dev, t, flags, c, z, st);
+            return D3D_OK;
         }
         BindTwin(dev, t, e);
         hr = o_Clear(dev, n, r, flags, t->kind == CANVAS && e ? 0 : c, z, st);
@@ -1202,8 +1277,10 @@ HOOKED(HRESULT, DrawPrimitiveUP, Dev *dev, D3DPRIMITIVETYPE t, UINT n, const voi
                 b.x0, b.x1, b.y0, b.y1, d[2], d[3], d[4], d[5], st > 24 ? d[6] : 0, st > 28 ? d[7] : 0);
     }
     if (g_vr && v && g_game.twin && g_game.twin->kind == CANVAS) g_flat = Sort(t, n, v, st);
+    g_oneTriangle = n == 1;
     HRESULT hr = Draw(dev, "DPUP", n, [&] { return o_DrawPrimitiveUP(dev, t, n, v, st); });
     g_flat = STATUS;
+    g_oneTriangle = false;
     return hr;
 }
 
@@ -1251,6 +1328,8 @@ HOOKED(HRESULT, CreateDevice, IDirect3D9 *d3d, UINT a, D3DDEVTYPE t, HWND w, DWO
     H(94, SetVertexShaderConstantF);
 #undef H
     if (g_vr) ReadShadow(dev);
+    // Other programs should not take the processor in the middle of a frame.
+    if (g_vr) SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     InputStart(w);
     if (IniInt("profile", 0)) ProfileStart();
     return hr;

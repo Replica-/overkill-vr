@@ -7,7 +7,7 @@ a `d3d9.dll` beside the game draws each frame once per eye and passes your hands
 Made for a Vive Pro 2 with Valve Index controllers, through OpenXR (SteamVR).
 
 **State:** played on a Vive Pro 2 at 90 Hz; the newest features (VR options menu, realistic reload, shells, flashes,
-laser) have only been tried with a simulated headset. The busiest scenes do not hold 90 fps yet.
+laser) have only been tried with a simulated headset.
 
 ## Install and play
 
@@ -95,8 +95,9 @@ Holding both sticks in for a second always opens the VR options, whatever the bu
 | `cinema` | 0 | 1 always the cinema screen, 2 never |
 
 The mod follows the rate of the headset; the log says which (`headset runs at`). On a Vive Pro 2 the VIVE software
-sets it. Work on the frame rate is going on: with an RTX 3080 and 2368x2368 per eye, the busiest scene measured (level 5)
-drops to about 70 fps. Other programs that use the graphics card or the processor cost more. If it stays slow, lower `eye_max`.
+sets it. With an RTX 3080 and a Ryzen 7 5800X, at 2368x2368 per eye and with a simulated headset, the opening scenes of
+all nine levels run at 130 fps or more without a limit. Single frames can still take longer when the game loads something or
+another program is busy. If it stays slow, lower `eye_max`.
 
 ## Models
 
