@@ -50,6 +50,23 @@ int main()
         Check(away < 0.151f, "at most 15 cm away");
         Check(angle < 40.1f, "at most 40 degrees away");
     }
+    {   // the game whips round, 180 degrees in 0.4 s, while every eighth frame is missed: no snapping
+        Steady s;
+        float before = 0, last = 0, jerk = 0;
+        for (int i = 0; i < 120; i++) {
+            int frames = i % 8 == 3 ? 2 : 1;
+            i += frames - 1;
+            float t = fminf(fmaxf((i / 60.0f - 0.5f) / 0.4f, 0), 1), a = 3.14159f * t * t * (3 - 2 * t);
+            Pose raw = { { 0, sinf(a / 2), 0, cosf(a / 2) }, {} };
+            s.Step(raw, frames / 60.0f);
+            Quat q = Apply(raw, s).q;
+            float at = 2 * atan2f(q.y, q.w) * 57.3f, step = (at - before) / frames;
+            jerk = fmaxf(jerk, fabsf(step - last));
+            before = at;
+            last = step;
+        }
+        Check(jerk < 6, "a fast turn stays smooth when frames are missed");
+    }
     printf(failures ? "%d failed\n" : "steady: all passed\n", failures);
     return failures != 0;
 }

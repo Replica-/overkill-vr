@@ -26,6 +26,8 @@
 #include "profile.h"
 #include "reload.h"
 #include "steady.h"
+#include "player.h"
+#include "record.h"
 
 static HMODULE g_self, g_real;
 static char g_ini[MAX_PATH], g_testIni[MAX_PATH], g_out[MAX_PATH];
@@ -387,6 +389,7 @@ static void LookWide()
 }
 
 static bool g_cameraSeen;  // this frame
+static Lenses g_lenses;
 
 static void SeeCamera()
 {
@@ -407,6 +410,33 @@ static void SeeCamera()
     float m[60] = { (float)Now(), (float)g_immersive, g_proj.a, g_proj.b };
     memcpy(m + 52, &g_steady.shift, sizeof g_steady.shift);
     if (log && GameCamera(m + 4)) fwrite(m, sizeof m, 1, log);
+}
+
+// Films: where the characters are. The bones carry the chest of the figure as it was modelled to about where it is now.
+static Vec3 g_chest;
+static bool g_haveChest;
+static std::vector<Vec3> g_seen;
+
+static void SeeBones(const float *b, UINT rows)
+{
+    g_chest = {};
+    const UINT n = rows / 3;
+    for (UINT i = 0; i < n; i++, b += 12)
+        g_chest = g_chest + Vec3{ b[1] * 130 + b[3], b[5] * 130 + b[7], b[9] * 130 + b[11] } * (1.0f / n);
+    g_haveChest = true;
+}
+
+static void SeeCharacter()
+{
+    g_haveChest = false;
+    const float *m = g_game.wvp;
+    float v[4];
+    for (int i = 0; i < 4; i++) v[i] = m[i * 4] * g_chest.x + m[i * 4 + 1] * g_chest.y + m[i * 4 + 2] * g_chest.z + m[i * 4 + 3];
+    Vec3 p = { v[0] / g_proj.a / 100, v[1] / g_proj.b / 100, -v[3] / 100 };
+    p = Compose(Inverse(g_steady.shift), { {}, p }).p;
+    for (auto &o : g_seen)
+        if (Length(o - p) < 0.5f) return;
+    g_seen.push_back(p);
 }
 
 static bool g_reloading;         // the game plays its own reload
@@ -499,6 +529,9 @@ static bool SameCopy(Dev *dev, Twin *t)
     return false;
 }
 
+static std::vector<GameProj> g_frameLenses;  // changes in this frame
+static unsigned g_behind;  // depth-only draws, for the log
+
 template <class F> static HRESULT DrawScene(Dev *dev, F draw)
 {
     Twin *t = g_game.twin;
@@ -507,16 +540,26 @@ template <class F> static HRESULT DrawScene(Dev *dev, F draw)
     if (t->kind == SCENE && IsPerspective(g_game.wvp)) {
         g_perspectiveDraws++;
         GameProj p = {};
-        if (ReadProjection(g_game.wvp, &p) &&
-            (!g_proj.valid || fabsf(p.a - g_proj.a) > 1e-4f || fabsf(p.B - g_proj.B) > 1e-3f)) {
-            g_proj = p;
-            UpdateEyes();
+        if (ReadProjection(g_game.wvp, &p)) {
+            p = g_lenses.Same(p);
+            if (!g_proj.valid || memcmp(&p, &g_proj, sizeof p)) {
+                g_proj = p;
+                g_frameLenses.push_back(p);
+                UpdateEyes();
+            }
         }
         if (g_proj.valid && !g_cameraSeen) SeeCamera();
         move = g_immersive && g_proj.valid;
         if (move && GameArms(dev)) return D3D_OK;
+        if (move && g_haveChest) SeeCharacter();
     }
     if (!move) GameMatrix(dev);
+    // The game first fills in the depth of walls and floors, without colour, then draws them in the very same place.
+    // The first is moved back by 64 steps of the depth buffer, so that rounding never lets it win: that left holes.
+    DWORD colour = 0xF;
+    if (move) dev->GetRenderState(D3DRS_COLORWRITEENABLE, &colour);
+    const bool behind = !(colour & 7);
+    if (behind) g_behind++;
     HRESULT hr = D3D_OK;
     static int last;  // begin with the eye that was drawn last: half as many changes
     const int eyes = g_immersive ? 2 : 1;
@@ -528,6 +571,7 @@ template <class F> static HRESULT DrawScene(Dev *dev, F draw)
         if (move) {
             float m[16];
             Transform(g_eyeMatrix[e], g_game.wvp, m);
+            for (int j = 0; behind && j < 4; j++) m[8 + j] += m[12 + j] * (1 / 262144.0f);
             o_SetVertexShaderConstantF(dev, 0, m, 4);
         }
         hr = draw();
@@ -747,6 +791,36 @@ template <class F> static HRESULT DrawCanvas(Dev *dev, F draw)
 
 static void TraceDraw(Dev *dev, const char *kind, UINT prims);
 
+// The game blurs the whole picture whenever its camera turns quickly, on for one picture and off for the next. In a
+// headset that is a flicker. One shader works out how blurred each place is; the last of its four settings is how much.
+static bool IsBlurShader(IDirect3DPixelShader9 *ps)
+{
+    static std::unordered_map<IDirect3DPixelShader9 *, bool> known;
+    auto [i, fresh] = known.try_emplace(ps, false);
+    UINT n = 0;
+    if (fresh) ps->AddRef();  // kept, so that no other shader gets this address
+    if (fresh && SUCCEEDED(ps->GetFunction(nullptr, &n)) && n) {
+        std::string code(n, 0);
+        ps->GetFunction(code.data(), &n);
+        i->second = code.find("cDoFSettings") != std::string::npos;
+        if (i->second) Log("the game's blur is off\n");
+    }
+    return i->second;
+}
+
+static void NoBlur(Dev *dev)
+{
+    static const bool off = IniInt("game_blur", 0) == 0;
+    IDirect3DPixelShader9 *ps = nullptr;
+    if (!off || !g_immersive || FAILED(dev->GetPixelShader(&ps)) || !ps) return;
+    float c[4];
+    if (IsBlurShader(ps) && SUCCEEDED(dev->GetPixelShaderConstantF(5, c, 1)) && c[3] != 0) {
+        c[3] = 0;
+        dev->SetPixelShaderConstantF(5, c, 1);
+    }
+    ps->Release();
+}
+
 template <class F> static HRESULT Draw(Dev *dev, const char *kind, UINT prims, F draw)
 {
     if (g_trace) TraceDraw(dev, kind, prims);
@@ -756,6 +830,7 @@ template <class F> static HRESULT Draw(Dev *dev, const char *kind, UINT prims, F
         double from = timed ? Now() : 0;
         ~Timer() { if (timed) g_msDraw += Now() - from; g_drawn++; }
     } timer;
+    if (g_game.twin && g_game.twin->kind == POST) NoBlur(dev);
     if (g_game.twin) return g_game.twin->kind == CANVAS ? DrawCanvas(dev, draw) : DrawScene(dev, draw);
     GameMatrix(dev);
     BindGame(dev);
@@ -852,6 +927,25 @@ static void TraceDraw(Dev *dev, const char *kind, UINT prims)
         fprintf(g_trace, "  tex0 %ux%u levels=%lu fmt=%d usage=%lx pool=%d\n", d.Width, d.Height,
                 g_game.tex[0]->GetLevelCount(), d.Format, d.Usage, d.Pool);
     }
+    GameProj own;
+    if (IsPerspective(g_game.wvp) && ReadProjection(g_game.wvp, &own))
+        fprintf(g_trace, "  lens A=%.8g B=%.7g eye %.6g %.6g %.6g shift %.4f %.4f %.4f\n", own.A, own.B, g_eyeMatrix[0][3],
+                g_eyeMatrix[0][7], g_eyeMatrix[0][11], g_steady.shift.p.x, g_steady.shift.p.y, g_steady.shift.p.z);
+    DWORD more[8] = {};
+    static const D3DRENDERSTATETYPE which[8] = { D3DRS_COLORWRITEENABLE, D3DRS_ZFUNC, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS,
+                                                 D3DRS_STENCILENABLE, D3DRS_ALPHATESTENABLE, D3DRS_CULLMODE, D3DRS_FILLMODE };
+    for (int i = 0; i < 8; i++) dev->GetRenderState(which[i], &more[i]);
+    fprintf(g_trace, "  state colour=%lx zfunc=%lu bias=%lx slope=%lx stencil=%lu atest=%lu cull=%lu fill=%lu\n", more[0], more[1],
+            more[2], more[3], more[4], more[5], more[6], more[7]);
+    fputs("  tex", g_trace);
+    for (int i = 1; i < 8; i++) fprintf(g_trace, " %p", (void *)g_game.tex[i]);
+    static float now[32][4], before[32][4];
+    dev->GetPixelShaderConstantF(0, now[0], 32);
+    for (int i = 0; i < 32; i++)
+        if (memcmp(now[i], before[i], 16))
+            fprintf(g_trace, " p%d=%.4g,%.4g,%.4g,%.4g", i, now[i][0], now[i][1], now[i][2], now[i][3]);
+    memcpy(before, now, sizeof now);
+    fputc('\n', g_trace);
     DumpShader(vs, "vs");
     DumpShader(ps, "ps");
     if (vs) vs->Release();
@@ -1037,7 +1131,22 @@ static void FinishVrFrame(Dev *dev)
     g_eyeImage = false;
     g_hudOld = true;
     if (g_proj.valid) UpdateEyes();
+    static const bool lens = IniInt("trace_lens", 0) != 0;
+    if (lens && g_immersive) {
+        std::vector<GameProj> own;
+        for (auto &p : g_frameLenses) {
+            bool seen = false;
+            for (auto &o : own) seen |= !memcmp(&o, &p, sizeof p);
+            if (!seen) own.push_back(p);
+        }
+        Log("lenses %u at %.3f:", (unsigned)own.size(), RecordSeconds());
+        for (auto &p : own) Log(" %.6g/%.7g/%.7g", p.a, p.b, p.B);
+        Log("\n");
+    }
+    g_frameLenses.clear();
     g_cameraSeen = false;
+    g_characters.swap(g_seen);
+    g_seen.clear();
     LookWide();
     GameCameraShake(!g_settings.steady || !g_vr);
     InputFrame(XrFrame(), g_steady.shift, g_cover ? VrButtons() : XrButtons(), g_proj.a, g_proj.b, g_immersive);
@@ -1087,16 +1196,17 @@ HOOKED(HRESULT, Present, Dev *dev, const RECT *s, const RECT *d, HWND w, const R
     static double mark = Now();
     if (g_frame % 120 == 0) {
         double ms = (Now() - mark) / 120;
-        Log("frame %u: %.1f fps, %.2f ms = gpu wait %.2f + present %.2f + rest %.2f (aim %.2f, draws %.2f for %u, %u copies, %u left out) worst %.1f ms, %u slow\n", g_frame, 1000 / ms, ms,
-            g_msGpu / 120, g_msPresent / 120, ms - (g_msGpu + g_msPresent) / 120, g_msAim / 120, g_msDraw / 120, g_drawn / 120, g_splits / 120, g_saved / 120, worst, slow);
+        Log("frame %u: %.1f fps, %.2f ms = gpu wait %.2f + present %.2f + rest %.2f (aim %.2f, draws %.2f for %u, %u copies, %u left out, %u depth only) worst %.1f ms, %u slow\n", g_frame, 1000 / ms, ms,
+            g_msGpu / 120, g_msPresent / 120, ms - (g_msGpu + g_msPresent) / 120, g_msAim / 120, g_msDraw / 120, g_drawn / 120, g_splits / 120, g_saved / 120, g_behind / 120, worst, slow);
         worst = slow = 0;
         g_msGpu = g_msPresent = g_msAim = g_msDraw = 0;
-        g_drawn = g_splits = g_saved = 0;
+        g_drawn = g_splits = g_saved = g_behind = 0;
         ProfileReport();
         mark = Now();
     }
     static const int every = IniInt("capture_every", 0);
-    if (every && g_frame % every == 0 && !g_trace) {
+    static const bool blinks = IniInt("trace_blinks", 0) != 0;
+    if (!g_trace && ((every && g_frame % every == 0) || (blinks && g_captures < 12 && RecordBlink()))) {
         snprintf(path, sizeof path, "%s\\trace_%03u.txt", g_out, g_captures);
         g_trace = fopen(path, "w");
         g_draw = 0;
@@ -1345,6 +1455,7 @@ static HRESULT STDMETHODCALLTYPE h_SetVertexShaderConstantF(Dev *dev, UINT reg, 
     static int perspective;
     if (data && !reg && count >= 4 && perspective < 100 && IsPerspective(data) && ++perspective == 100)
         Log("first 3D frame: %u, %.1f s after the first frame\n", g_frame, (Now() - g_firstFrame) / 1000);
+    if (reg == 8 && count >= 30 && Recording()) SeeBones(data, count);
     if (data && reg < 4) {
         UINT own = count < 4 - reg ? count : 4 - reg;
         memcpy(g_game.wvp + reg * 4, data, own * 16);

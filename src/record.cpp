@@ -33,6 +33,17 @@ static const char *Tool()
 
 bool Recording() { return Tool()[0] != 0; }
 
+static bool g_blink;
+
+bool RecordBlink()
+{
+    bool b = g_blink;
+    g_blink = false;
+    return b;
+}
+
+static LARGE_INTEGER g_freq;
+
 double RecordSeconds()
 {
     if (!g_start.QuadPart) return -1;
@@ -114,6 +125,16 @@ void RecordFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *e
     static unsigned n;
     static bool failed;
     if (failed || !eye) return;
+    // Cutscenes are left out: the film's clock stands still meanwhile.
+    static double last;
+    double now = RecordSeconds();
+    if (now - last > 0.25) {
+        QueryPerformanceFrequency(&g_freq);
+        g_start.QuadPart += (long long)((now - last) * g_freq.QuadPart);
+        now = last;
+        Log("film: cut at %.2f s\n", now);
+    }
+    last = now;
     if (!copy[0][0]) {
         for (auto &c : copy)
             for (int i = 0; i < 2; i++) {
@@ -153,6 +174,15 @@ void RecordFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *e
             for (UINT y = 0; y < kH; y++)
                 Blend(&p->pixels[y * kW], (DWORD *)((BYTE *)e.pData + (y + (d.Height - kH) / 2) * e.RowPitch),
                       display ? (DWORD *)((BYTE *)h.pData + y * h.RowPitch) : none.data());
+            static int light = -1;
+            int sum = 0;
+            for (UINT i = 0; i < kW * kH; i += 997) sum += p->pixels[i] >> 8 & 0xFF;
+            sum = sum * 10 / (kW * kH / 997);
+            if (light >= 0 && (sum * 10 < light * 8 || light * 10 < sum * 8)) {
+                Log("film picture %lld: light %d after %d\n", due, sum, light);
+                g_blink = true;
+            }
+            light = sum;
             ctx->Unmap(c[0], 0);
             if (display) ctx->Unmap(c[1], 0);
             p->times = (int)(due - written);

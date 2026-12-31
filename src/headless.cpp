@@ -2,8 +2,6 @@
 
 #include "hooks.h"
 #include "record.h"
-#include "input.h"
-#include <stdio.h>
 #include <mmsystem.h>
 #include <dsound.h>
 #include <string.h>
@@ -73,33 +71,6 @@ static HRESULT STDMETHODCALLTYPE h_SetVolume(IDirectSoundBuffer *b, LONG)
     return o_SetVolume(b, DSBVOLUME_MIN);
 }
 
-// What the game writes into its sound buffers, for the film: <out>\\sound_<n>.raw, and when in sound.txt.
-static HRESULT(STDMETHODCALLTYPE *o_Unlock)(IDirectSoundBuffer *, LPVOID, DWORD, LPVOID, DWORD);
-
-static HRESULT STDMETHODCALLTYPE h_Unlock(IDirectSoundBuffer *b, LPVOID p1, DWORD n1, LPVOID p2, DWORD n2)
-{
-    static struct { IDirectSoundBuffer *b; FILE *f; } files[8];
-    static int count;
-    static FILE *list;
-    int i = 0;
-    while (i < count && files[i].b != b) i++;
-    if (i == count && count < 8) {
-        char path[MAX_PATH];
-        snprintf(path, sizeof path, "%s\\sound_%d.raw", OutDir(), i);
-        files[count++] = { b, fopen(path, "wb") };
-        if (!list) {
-            snprintf(path, sizeof path, "%s\\sound.txt", OutDir());
-            list = fopen(path, "w");
-        }
-    }
-    if (i < count && files[i].f) {
-        if (list) fprintf(list, "%d %.4f %ld\n", i, RecordSeconds(), ftell(files[i].f));
-        fwrite(p1, 1, n1, files[i].f);
-        if (p2 && n2) fwrite(p2, 1, n2, files[i].f);
-    }
-    return o_Unlock(b, p1, n1, p2, n2);
-}
-
 static HRESULT STDMETHODCALLTYPE h_CreateSoundBuffer(IDirectSound8 *ds, LPCDSBUFFERDESC desc,
                                                      LPDIRECTSOUNDBUFFER *out, LPUNKNOWN outer)
 {
@@ -111,11 +82,6 @@ static HRESULT STDMETHODCALLTYPE h_CreateSoundBuffer(IDirectSound8 *ds, LPCDSBUF
     if (SUCCEEDED(hr) && out && *out) {
         HookMethod(*out, 15, h_SetVolume, &o_SetVolume);
         o_SetVolume(*out, DSBVOLUME_MIN);
-        const WAVEFORMATEX *w = d.lpwfxFormat;
-        if (w && (d.dwFlags & 0x10000))
-            Log("sound buffer of %lu bytes, %lu Hz, %d channels, %d bits, flags %lx\n", d.dwBufferBytes, w->nSamplesPerSec,
-                w->nChannels, w->wBitsPerSample, d.dwFlags);
-        if (Recording()) HookMethod(*out, 19, h_Unlock, &o_Unlock);
     }
     return hr;
 }

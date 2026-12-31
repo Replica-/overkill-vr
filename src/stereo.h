@@ -34,11 +34,47 @@ inline bool ReadProjection(const float *m, GameProj *out)
     return out->valid;
 }
 
-// Row-major clip-to-clip matrix for one eye. units = game units per metre.
+// The lens as read from one matrix is rounded a little differently from the next, and things in the same place would come
+// out at different depths: holes in walls and floors. So one reading stands for all that are practically the same.
+struct Lenses {
+    GameProj known[8] = {};
+    unsigned used[8] = {}, clock = 0;
+
+    GameProj Same(const GameProj &p)
+    {
+        // Characters are stretched a little by their movement, and that shows as a lens of their own. Only what is
+        // exactly 16:9 tells the lens; the others get the one that comes nearest.
+        const bool exact = fabsf(p.b * 9 / (p.a * 16) - 1) < 1e-4f;
+        const float limit = exact ? 1e-3f : 0.03f;
+        int best = -1, oldest = 0;
+        float miss = limit;
+        clock++;
+        for (int i = 0; i < 8; i++) {
+            const GameProj &k = known[i];
+            if (used[i] < used[oldest]) oldest = i;
+            if (!k.valid || fabsf(p.A - k.A) > 1e-5f || fabsf(p.B - k.B) > 0.01f * fabsf(k.B)) continue;
+            float m = fmaxf(fabsf(p.a / k.a - 1), fabsf(p.b / k.b - 1));
+            if (m < miss) miss = m, best = i;
+        }
+        if (best < 0) {
+            if (!exact) return p;
+            known[best = oldest] = p;
+        }
+        used[best] = clock;
+        return known[best];
+    }
+};
+
+// Row-major matrix for one eye, from (x, y, w, 1) of the game's clip space to the eye's clip space.
+// units = game units per metre. The game's depth is not used: worked back from it, places come out a little different
+// from one object to the next, the more the further the eye is from the game's camera. The game draws its scenery twice
+// in the same place, first black, and then the black showed.
+// The third row holds (k, 0, 0, B): depth is made from the finished w, z = k * w + B, for the same reason. k = 1 (no far
+// plane) and a B that adds to any distance without rounding make z and w agree to the last bit.
 inline void EyeMatrix(const GameProj &g, const Pose &eye, const Fov &f, float units, float out[16])
 {
-    // inverse game projection: view = (cx/a, cy/b, cw, (cz - A*cw)/B)
-    float inv[16] = { 1 / g.a, 0, 0, 0, 0, 1 / g.b, 0, 0, 0, 0, 0, 1, 0, 0, 1 / g.B, -g.A / g.B };
+    // inverse game projection: view = (cx/a, cy/b, cw, 1)
+    float inv[16] = { 1 / g.a, 0, 0, 0, 0, 1 / g.b, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
     // Inverse eye pose, mirrored from OpenXR's -z forward to the game's +z forward.
     Quat c = Conj(eye.q);
@@ -59,12 +95,16 @@ inline void EyeMatrix(const GameProj &g, const Pose &eye, const Fov &f, float un
     };
     mul(view, inv, tmp);
     mul(proj, tmp, out);
+    out[8] = fabsf(g.A - 1) < 5e-4f ? 1 : g.A;
+    out[9] = out[10] = 0;
+    out[11] = roundf(g.B * 512) / 512;
 }
 
 inline void Transform(const float eye[16], const float *wvp, float *out)
 {
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i += i == 1 ? 2 : 1)  // rows 0, 1 and 3
         for (int j = 0; j < 4; j++)
-            out[i * 4 + j] = eye[i * 4] * wvp[j] + eye[i * 4 + 1] * wvp[4 + j] + eye[i * 4 + 2] * wvp[8 + j] +
-                             eye[i * 4 + 3] * wvp[12 + j];
+            out[i * 4 + j] = eye[i * 4] * wvp[j] + eye[i * 4 + 1] * wvp[4 + j] + eye[i * 4 + 2] * wvp[12 + j] +
+                             (j == 3 ? eye[i * 4 + 3] : 0);
+    for (int j = 0; j < 4; j++) out[8 + j] = eye[8] * out[12 + j] + (j == 3 ? eye[11] : 0);
 }

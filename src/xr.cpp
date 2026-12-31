@@ -9,6 +9,7 @@
 #include "hands.h"
 #include "menu.h"
 #include "record.h"
+#include "player.h"
 #include <d3d11.h>
 #include <dxgi.h>
 #include <stdio.h>
@@ -795,6 +796,18 @@ static void SimulateHands()
             float p = pitch * 3.14159265f / 360, w = yaw * 3.14159265f / 360;
             g_frame.hand[h] = true;
             g_frame.aim[h] = { Mul({ 0, sinf(w), 0, cosf(w) }, { sinf(p), 0, 0, cosf(p) }), { x, y, z } };
+            if (Recording()) {  // the script moves in steps, an arm does not
+                static Pose arm[2];
+                static bool have[2];
+                const float k = 1 - expf(-1 / (60 * 0.07f));
+                Quat a = arm[h].q, b = g_frame.aim[h].q;
+                float s = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -k : k;
+                Quat q = { a.x * (1 - k) + b.x * s, a.y * (1 - k) + b.y * s, a.z * (1 - k) + b.z * s, a.w * (1 - k) + b.w * s };
+                float n = 1 / sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w + 1e-9f);
+                if (have[h]) g_frame.aim[h] = { { q.x * n, q.y * n, q.z * n, q.w * n }, arm[h].p * (1 - k) + g_frame.aim[h].p * k };
+                arm[h] = g_frame.aim[h];
+                have[h] = true;
+            }
             g_frame.grip[h] = g_frame.aim[h];
             memset(g_raw.down[h], 0, sizeof g_raw.down[h]);
             for (int b; fscanf(f, "%d", &b) == 1;)
@@ -927,6 +940,10 @@ void XrSubmit(const VrImages &images)
     if (g_mode == 2) {
         SimulateSubmit(images);
         SimulateHands();
+        static const bool player = IniInt("player", 0) != 0;
+        static double before;
+        if (player && RecordSeconds() >= 0) PlayerMove(&g_frame, &g_raw, fminf((float)(RecordSeconds() - before), 0.05f));
+        before = RecordSeconds();
         HandsUpdate(g_frame, g_raw, g_immersive, &g_buttons);
         return;
     }

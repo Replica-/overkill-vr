@@ -118,6 +118,9 @@ with Stable Audio 3 Medium (Stability AI Community License) and cut by `tools\ma
 
 ## Tests
 
+- `record=<ffmpeg.exe>` (a test setting, with `eye_size=1920 sim_hz=60`) films what the player sees, without sound, to
+  `out\film.mp4`; `player=1` lets a script aim, shoot and reload. `tools\flicker.py out\film.mp4` lists pictures that
+  differ from both neighbours, and black holes in the scenery.
 - `scripts\test.ps1`: reload logic and stereo maths, without the game. It also runs `tests\test_installer.ps1` if
   the installer has been built: installs into a mock game folder and out again.
 - `tools\run_test.ps1`: runs the game hidden, silent and with a simulated headset; pictures and log go to `out\`.
