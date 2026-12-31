@@ -5,7 +5,7 @@
 
 const char *const kActionNames[ACT_COUNT] = {
     "Fire", "Reload / drop magazine", "Grab (magazine, slide)", "Change weapon", "Grenade",
-    "Pause", "Skip scene", "Recentre view (hold)", "This menu",
+    "Pause / back", "Skip scene", "Recentre view (hold)", "This menu",
 };
 static const char *const kActionKeys[ACT_COUNT] = { "fire", "reload", "grab", "change", "grenade", "pause", "skip", "recentre", "menu" };
 static const char *const kButtonNames[B_COUNT] = { "trigger", "grip", "A", "B", "stick up", "stick down", "stick left",
@@ -107,6 +107,14 @@ int GunHand(const RawButtons &raw)
     int b = g_settings.bind[ACT_FIRE] % B_COUNT;
     if (raw.down[!hand][b] && !raw.down[hand][b]) hand = !hand;
     return hand;
+}
+
+RawButtons Newly(const RawButtons &raw, const RawButtons &before)
+{
+    RawButtons r;
+    for (int h = 0; h < 2; h++)
+        for (int b = 0; b < B_COUNT; b++) r.down[h][b] = raw.down[h][b] && !before.down[h][b];
+    return r;
 }
 
 bool Pressed(const RawButtons &raw, int action, int gunHand)

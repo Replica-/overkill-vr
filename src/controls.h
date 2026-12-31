@@ -40,3 +40,4 @@ void BindingName(int binding, char *text, size_t size);
 
 int GunHand(const RawButtons &raw);  // follows the hand that fires, if the player wants that
 bool Pressed(const RawButtons &raw, int action, int gunHand);
+RawButtons Newly(const RawButtons &raw, const RawButtons &before);  // down in raw and not in before

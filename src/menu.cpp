@@ -9,7 +9,8 @@ enum {
 };
 enum { ROW_DEFAULTS = ACT_COUNT, ROW_RETURN, BUTTON_ROWS };
 
-static bool g_open, g_armed;  // armed: the click that opened a page has been let go
+static bool g_open;
+static RawButtons g_before;    // as they were a frame ago
 static int g_page, g_hover = -1, g_waiting = -1;  // waiting: action that wants a new button
 static Pose g_pose;
 static float g_x, g_y;        // where the hand points on the panel, pixels
@@ -45,7 +46,7 @@ void MenuOpen(const Pose &head)
     Quat q = { 0, sinf(half), 0, cosf(half) };
     g_pose = { q, head.p + Rotate(q, { 0, -0.1f, -1.4f }) };
     g_open = true;
-    g_armed = false;
+    memset(&g_before, 1, sizeof g_before);  // what is down already does not count
     g_page = PAGE_MAIN;
     g_hover = g_waiting = -1;
 }
@@ -84,7 +85,7 @@ static void Paint()
     Fill({ 0, 0, kMenuW, kMenuH }, RGB(20, 17, 16));
     Fill({ 0, 0, kMenuW, 10 }, RGB(170, 28, 20));
     Text(g_title, RGB(214, 44, 32), { 44, 26, kMenuW, 116 }, DT_LEFT, g_page == PAGE_MAIN ? "VR OPTIONS" : "CONTROLS");
-    const char *hint = "";
+    const char *hint = "Trigger: choose.   B: back.";
     if (g_page == PAGE_MAIN) {
         static const char *const crosses[] = { "Normal", "On the target", "Laser pointer", "Off" };
         Row(ROW_RELOAD, "Reload", s.reload == RELOAD_HANDS ? "Realistic" : "Arcade");
@@ -124,7 +125,7 @@ static void Paint()
         }
         Row(ROW_DEFAULTS, "Restore the usual buttons", nullptr);
         Row(ROW_RETURN, "Back", nullptr);
-        hint = g_waiting >= 0 ? "If the button is taken, the two actions swap." : "Point at an action and pull the trigger.";
+        hint = g_waiting >= 0 ? "If the button is taken, the two actions swap." : "Trigger: choose an action, then press its new button.   B: back.";
     }
     Text(g_small, RGB(190, 180, 165), { 44, kMenuH - 70, kMenuW - 30, kMenuH - 20 }, DT_LEFT, hint);
     if (g_x >= 0 && g_x < kMenuW && g_y >= 0 && g_y < kMenuH && g_waiting < 0) {
@@ -174,8 +175,12 @@ static MenuResult Click(int row)
 
 MenuResult MenuUpdate(const Pose &aim, const RawButtons &raw, int gunHand)
 {
+    // Only what goes down now counts, each button for itself: fingers resting on an Index controller
+    // can keep others down all the time.
+    RawButtons now = Newly(raw, g_before);
+    g_before = raw;
     bool any = false;
-    for (auto &hand : raw.down)
+    for (auto &hand : now.down)
         for (bool b : hand) any |= b;
 
     Vec3 dir = Rotate(Conj(g_pose.q), Rotate(aim.q, { 0, 0, -1 })), from = Rotate(Conj(g_pose.q), aim.p - g_pose.p);
@@ -193,22 +198,24 @@ MenuResult MenuUpdate(const Pose &aim, const RawButtons &raw, int gunHand)
     }
 
     MenuResult result = MENU_NOTHING;
-    if (!any) {
-        g_armed = true;
-    } else if (g_armed) {
-        g_armed = false;
+    if (any) {
+        Log("menu press, row %d at %.0f, %.0f\n", g_hover, g_x, g_y);
         if (g_waiting >= 0) {
             for (int h = 0; h < 2; h++)
                 for (int b = 0; b < B_COUNT; b++)
-                    if (raw.down[h][b] && g_waiting >= 0) {
+                    if (now.down[h][b] && g_waiting >= 0) {
                         SettingsBind(g_waiting, (h == gunHand ? 0 : B_COUNT) + b);
                         g_waiting = -1;
                         SettingsSave();
                     }
-        } else if (Pressed(raw, ACT_MENU, gunHand)) {
-            g_open = false;
-            result = MENU_CLOSE;
-        } else if (raw.down[gunHand][B_TRIGGER] && g_hover >= 0) {
+        } else if (Pressed(now, ACT_MENU, gunHand) || Pressed(now, ACT_PAUSE, gunHand)) {  // one step back
+            if (g_page == PAGE_BUTTONS) {
+                g_page = PAGE_MAIN;
+            } else {
+                g_open = false;
+                result = MENU_CLOSE;
+            }
+        } else if ((now.down[0][B_TRIGGER] || now.down[1][B_TRIGGER]) && g_hover >= 0) {
             result = Click(g_hover);
         }
     }

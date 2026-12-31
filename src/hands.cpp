@@ -125,10 +125,15 @@ static void Handle(unsigned ev, int gunHand, const GameGun &gun)
     if (ev & EV_READY) GameSetAmmo(gun.capacity);
 }
 
-void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, VrButtons *out)
+void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, VrButtons *out)
 {
     float dt = Seconds();
-    int h = GunHand(raw), other = !h;
+    // What was held while the menu was open counts again once it has been let go: closing it is not a shot.
+    static RawButtons held0;
+    for (int i = 0; i < 2; i++)
+        for (int b = 0; b < B_COUNT; b++) held0.down[i][b] = all.down[i][b] && (held0.down[i][b] || MenuIsOpen());
+    RawButtons raw = Newly(all, held0);
+    int h = GunHand(all), other = !h;
     VrButtons was = *out;
     *out = {};
     out->hand = h;
@@ -140,7 +145,7 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
 
     // The menu can always be reached by holding both thumbsticks in, whatever the buttons are set to.
     static float both;
-    both = raw.down[0][B_STICK] && raw.down[1][B_STICK] ? both + dt : 0;
+    both = all.down[0][B_STICK] && all.down[1][B_STICK] ? both + dt : 0;
     static bool menuBefore;
     bool menu = Pressed(raw, ACT_MENU, h) || both > 1;
     // The first time of all it opens by itself, once the player is there.
@@ -157,25 +162,25 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
     }
     menuBefore = menu;
     if (MenuIsOpen()) {
-        int pointer = frame.hand[h] ? h : other;
-        MenuResult r = MenuUpdate(frame.aim[pointer], raw, pointer);
+        static int pointer = -1;  // the hand that pulls the trigger points
+        static bool pulled[2];
+        if (pointer < 0) pointer = h;
+        for (int i = 0; i < 2; i++) {
+            if (all.down[i][B_TRIGGER] && !pulled[i]) pointer = i;
+            pulled[i] = all.down[i][B_TRIGGER];
+        }
+        if (!frame.hand[pointer]) pointer = !pointer;
+        MenuResult r = MenuUpdate(frame.aim[pointer], all, h);
         if (r == MENU_RECENTRE) g_recentre = true;
         if (r != MENU_NOTHING) {
             if (g_paused) g_escape = 12;  // go on playing
             Log("menu closed\n");
         }
     }
-    static bool settle;  // the click that closed the menu is not a shot
-    bool any = false;
-    for (auto &side : raw.down)
-        for (bool b : side) any |= b;
-    if (MenuIsOpen()) settle = true;
-    else if (!any) settle = false;
-
     bool physical = g_settings.reload == RELOAD_HANDS && gun.model >= 0 && gun.capacity > 0 &&
                     WeaponClip(gun.model).travel > 0;
     GameHoldReload(physical);
-    if (!settle) {
+    if (!MenuIsOpen()) {
         out->fire = frame.hand[h] && Pressed(raw, ACT_FIRE, h);
         out->reload = Pressed(raw, ACT_RELOAD, h);
         out->grenade = Pressed(raw, ACT_GRENADE, h);
@@ -239,7 +244,7 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &raw, bool immersive, Vr
         Add(gun.model, PART_BOLT, held, open ? action.travel : moved.bolt);
         return;
     }
-    ReloadInput in = { held, frame.grip[other], frame.hand[other], !settle && Pressed(raw, ACT_GRAB, h), out->reload,
+    ReloadInput in = { held, frame.grip[other], frame.hand[other], Pressed(raw, ACT_GRAB, h), out->reload,
                        (frame.eye[0].p + frame.eye[1].p) * 0.5f + Vec3{ 0, -0.62f + g_settings.waist * 0.01f, 0 },
                        gun.ammo, dt, action.slide > 0 };
     Handle(r.Step(c, in), h, gun);

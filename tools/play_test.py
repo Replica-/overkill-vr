@@ -1,4 +1,4 @@
-"""Scripts for run_test.ps1, played by simulated hands: play_test.py reload <weapon> | point | menu"""
+"""Scripts for run_test.ps1, played by simulated hands: play_test.py reload <weapon> | point | menu | back"""
 import math
 import pathlib
 import struct
@@ -16,9 +16,9 @@ def right(*buttons, pitch=0.0, yaw=0.0, hold=0.17):
     t += hold
 
 
-def left(p, *buttons, pitch=90, hold=0.2):
+def left(p, *buttons, pitch=90, yaw=0, hold=0.2):
     global t
-    events.append(f"{t:.2f}:L {p[0]:.4f} {p[1]:.4f} {p[2]:.4f} {pitch} 0 " + " ".join(map(str, buttons)))
+    events.append(f"{t:.2f}:L {p[0]:.4f} {p[1]:.4f} {p[2]:.4f} {pitch} {yaw} " + " ".join(map(str, buttons)))
     t += hold
 
 
@@ -145,5 +145,29 @@ def menu():
     capture()
 
 
-{"reload": reload, "point": point, "menu": menu, "pause": pause, "empty": empty, "shoot": shoot}[sys.argv[1]](*sys.argv[2:])
+def back():
+    """The free hand clicks in the menu, B on the gun hand goes back a page and closes it, then a shot."""
+    at = (-0.2, -0.2, -0.3)
+    def row(n):
+        y = -0.1 + (0.5 - (140 + n * 66 + 40) / 960) * 2 * 0.62 * 960 / 1024
+        d = (0 - at[0], y - at[1], -1.4 - at[2])
+        return dict(yaw=math.degrees(math.atan2(-d[0], -d[2])), pitch=math.degrees(math.atan2(d[1], math.hypot(d[0], d[2]))))
+    left(at)
+    left(at, B)
+    left(at)
+    left(at, hold=1)                                              # the game's own pause menu loads
+    for n in (1, 8):                                              # crosshair, controls
+        left(at, **row(n))
+        left(at, TRIGGER, **row(n))
+        left(at, **row(n))
+    capture()
+    tap(B)
+    capture()
+    tap(B)
+    right(hold=0.5)
+    tap(TRIGGER)
+    capture()
+
+
+{"reload": reload, "point": point, "menu": menu, "pause": pause, "empty": empty, "shoot": shoot, "back": back}[sys.argv[1]](*sys.argv[2:])
 print(",".join(shots) + "|" + ";".join(["0.02:none", "0.02:R 0.16 -0.18 -0.42 0 0"] + events))

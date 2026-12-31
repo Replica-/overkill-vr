@@ -65,11 +65,11 @@ actions swap. *Gun hand* follows left-handed players.
 
 | Action | Usual button |
 | --- | --- |
-| Fire | Gun hand, trigger |
+| Fire, click in menus, arcade reload when aiming off screen | Gun hand, trigger |
 | Reload / drop magazine | Gun hand, A |
 | Change weapon | Gun hand, stick up |
-| Pause | Gun hand, B |
-| Grab magazine or slide | Free hand, grip |
+| Pause, one step back in menus (Escape) | Gun hand, B |
+| Grab magazine or slide | Free hand, squeeze the grip |
 | Grenade | Free hand, trigger |
 | Skip scene | Free hand, A |
 | VR options | Free hand, B |

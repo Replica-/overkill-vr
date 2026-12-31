@@ -288,7 +288,7 @@ static bool MakeActions()
     // Valve Index controllers; the others are close enough to share the layout.
     struct { XrAction action; const char *path; } common[] = {
         { g_aimPose, "input/aim/pose" },         { g_gripPose, "input/grip/pose" },
-        { g_trigger, "input/trigger/value" },    { g_squeeze, "input/squeeze/value" },
+        { g_trigger, "input/trigger/value" },
         { g_stick, "input/thumbstick" },         { g_stickClick, "input/thumbstick/click" },
         { g_haptic, "output/haptic" },
     };
@@ -304,6 +304,8 @@ static bool MakeActions()
         for (int h = 0; h < 2; h++) {
             for (auto &c : common) add(c.action, h, c.path);
             if (profile == 0) add(g_pad, h, "input/trackpad/force");
+            // An Index grip is "closed" as soon as fingers rest on it; its force says when it is squeezed.
+            add(g_squeeze, h, profile == 0 ? "input/squeeze/force" : "input/squeeze/value");
             bool touchLeft = profile == 1 && h == 0;
             add(g_a, h, touchLeft ? "input/x/click" : "input/a/click");
             add(g_b, h, touchLeft ? "input/y/click" : "input/b/click");
@@ -482,7 +484,7 @@ static void ReadControllers()
         g_frame.grip[h] = Compose(back, grip);
         XrVector2f s = Stick(h);
         d[B_TRIGGER] = past(d[B_TRIGGER], Float(g_trigger, h), 0.55f, 0.35f);
-        d[B_GRIP] = past(d[B_GRIP], Float(g_squeeze, h), 0.7f, 0.4f);
+        d[B_GRIP] = past(d[B_GRIP], Float(g_squeeze, h), 0.35f, 0.15f);
         d[B_A] = Bool(g_a, h);
         d[B_B] = Bool(g_b, h);
         d[B_STICK_UP] = past(d[B_STICK_UP], s.y, 0.7f, 0.4f);
@@ -491,6 +493,12 @@ static void ReadControllers()
         d[B_STICK_RIGHT] = past(d[B_STICK_RIGHT], s.x, 0.7f, 0.4f);
         d[B_STICK] = Bool(g_stickClick, h);
         d[B_PAD] = past(d[B_PAD], Float(g_pad, h), 0.4f, 0.2f);
+        static bool seen[2][B_COUNT];  // each button's first press, to see in the log that it arrives
+        for (int b = 0; b < B_COUNT; b++)
+            if (d[b] && !seen[h][b]) {
+                seen[h][b] = true;
+                Log("first press: %s hand, button %d\n", h ? "right" : "left", b);
+            }
     }
 }
 
@@ -506,10 +514,15 @@ static void NextFrame()
     g_begun = true;
     g_render = st.shouldRender;
     g_time = st.predictedDisplayTime;
-    static XrDuration period;
-    if (st.predictedDisplayPeriod > 0 && llabs(st.predictedDisplayPeriod - period) > 200000) {
-        period = st.predictedDisplayPeriod;
-        Log("headset runs at %.1f Hz\n", 1e9 / period);
+    static XrDuration period, sum;  // SteamVR's figure wobbles: the mean of 100 frames
+    static int frames;
+    sum += st.predictedDisplayPeriod;
+    if (++frames == 100) {
+        if (sum > 0 && llabs(sum / 100 - period) > 800000) {
+            period = sum / 100;
+            Log("headset runs at about %.0f Hz\n", 1e9 / period);
+        }
+        sum = frames = 0;
     }
     if (!g_haveOrigin || (g_settle > 0 && --g_settle == 0)) Recentre();
 
@@ -713,6 +726,8 @@ static void SimulateHands()
             memset(g_raw.down[h], 0, sizeof g_raw.down[h]);
             for (int b; fscanf(f, "%d", &b) == 1;)
                 if (b >= 0 && b < B_COUNT) g_raw.down[h][b] = true;
+            static const bool rest = IniInt("sim_rest", 0) != 0;  // fingers that never leave the trackpads
+            if (rest) g_raw.down[h][B_PAD] = true;
         }
         fclose(f);
     }
