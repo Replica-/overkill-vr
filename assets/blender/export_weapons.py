@@ -113,7 +113,7 @@ def add(tris, ao, index, verts, order):
             order.append(index[v])
 
 
-def preview(name, tris, folder=None):
+def preview(name, tris, folder=None, back=None, room=1):
     """A quick look in out/previews, or with a folder a finished picture rendered on the processor."""
     scene = bpy.context.scene
     lo = Vector([min(p[i] for t in tris for p in t[0]) for i in range(3)])
@@ -122,8 +122,8 @@ def preview(name, tris, folder=None):
     world = bpy.data.worlds.new("w")
     scene.world = world
     world.use_nodes = True
-    back = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
-    back.inputs[0].default_value = (0.30, 0.31, 0.34, 1)
+    sky = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+    sky.inputs[0].default_value = (back, back, back, 1) if back else (0.30, 0.31, 0.34, 1)
     for i, (d, power, size) in enumerate([((1, 0.4, 1.4), 30, 0.8), ((0.6, -1.2, 0.4), 14, 0.6), ((-1, 0.2, 0.9), 16, 1.0)]):
         light = bpy.data.lights.new(f"key{i}", "AREA")
         light.energy, light.size = power * reach * reach, size * reach
@@ -133,7 +133,7 @@ def preview(name, tris, folder=None):
         scene.collection.objects.link(obj)
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     cam.data.lens = 70
-    cam.location = centre + Vector((1, -0.38, 0.36)).normalized() * reach * 2.35
+    cam.location = centre + Vector((1, -0.38, 0.36)).normalized() * reach * 2.35 * room
     cam.rotation_euler = (centre - cam.location).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(cam)
     scene.camera = cam

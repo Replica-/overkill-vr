@@ -6,7 +6,8 @@ a `d3d9.dll` beside the game draws each frame once per eye and passes your hands
 
 Made for a Vive Pro 2 with Valve Index controllers, through OpenXR (SteamVR).
 
-**State:** everything below was tested with a simulated headset. It has not been run on a real one yet.
+**State:** played on a Vive Pro 2 at 90 Hz; the newest features (VR options menu, realistic reload, shells, flashes,
+laser) have only been tried with a simulated headset. The busiest scenes do not hold 90 fps yet.
 
 ## Install and play
 
@@ -28,17 +29,34 @@ While developing: `scripts\build.ps1`, `scripts\install.ps1` (`-Remove` takes it
 
 Levels are in 3D around you. Cutscenes, menus and the pause screen appear on a cinema screen.
 
+## VR options
+
+**B on the free hand** (the left one, usually) opens them at any time; the first time they open by themselves. Holding
+both sticks in for a second works too.
+
+| Option | Choices |
+| --- | --- |
+| Reload | Arcade, Realistic |
+| Crosshair | Normal (the game's own), On the target, Laser pointer, Off |
+| Muzzle flash | On, Off |
+| Gun hand | Left, Right, The one that fires |
+| Belt height | where fresh magazines hang |
+| In-game display distance | 2 to 12 m |
+| Menu and display resolution | 1080p, 1440p (from the next start) |
+| Vibration | On, Off |
+| Controls | any action on any button |
+
+With every crosshair but Normal, a shot goes exactly where the barrel points, however near or far that is.
+
 ## Reloading
 
-Choose the mode in the VR options (B on the free hand).
-
-- **Point off screen** (as in the arcade): aim outside the game's picture and press *reload* or *fire*.
-- **By hand**: *reload* drops the magazine. Take a new one from your belt with the other hand (*grab*), push it into
-  the gun, and if the gun was empty, grab the slide or bolt, pull it back and let go. A round left in the chamber can
+- **Arcade**: aim outside the game's picture and press *fire* or *reload*.
+- **Realistic**: *reload* drops the magazine. Take a new one from your belt with the other hand (*grab*) and push it into
+  the gun. If you shot it empty the slide is locked back: grab it, pull and let go. A round left in the chamber can
   still be fired, and needs no cocking.
 
 The magnum, automatic shotgun, machine pistol and assault rifle have magazines. The hand cannon (a revolver), pump
-shotgun and crossbow do not, so they always reload the first way. The minigun never needs reloading.
+shotgun and crossbow do not, so they always reload the arcade way. The minigun never needs reloading.
 
 ## Controls
 
@@ -70,20 +88,29 @@ Holding both sticks in for a second always opens the VR options, whatever the bu
 | `eye_max` | 2448 | largest picture per eye, in pixels; lower it if the frame rate drops |
 | `eye_scale` | 1 | factor on the size SteamVR recommends |
 | `rate` | 90 | rate to ask the headset for, in Hz, if it lets programs choose; 0 does not ask |
-| `screen_height` | 1440 | lines of the menus, cutscenes and in-game display (the game itself has 1080) |
-| `overlap` | 1 | shows each picture one frame later, so that heavy scenes reach 120 fps; 0 for the least delay |
+| `screen_height` | 1080 | lines of the menus, cutscenes and in-game display, until chosen in the VR options |
+| `overlap` | 1 | shows each picture one frame later, so that heavy scenes run faster; 0 for the least delay |
 | `units_per_metre` | 100 | size of the world; more makes it look smaller |
 | `hud_distance` | 6 | metres |
 | `cinema` | 0 | 1 always the cinema screen, 2 never |
 
-The mod follows the rate of the headset; the log says which (`headset runs at`). On a Vive Pro 2 the VIVE software sets it. With an RTX 3080 and 2448x2448 per eye, levels 1, 4, 5, 6 and 7 ran at 120 fps
-in the simulator, with short dips; the others were only tried at 90. Other programs that use the graphics card or the
-processor can halve that. If it stays slow, lower `eye_max`.
+The mod follows the rate of the headset; the log says which (`headset runs at`). On a Vive Pro 2 the VIVE software
+sets it. Work on the frame rate is going on: with an RTX 3080 and 2368x2368 per eye, the busiest scene measured (level 5)
+drops to about 70 fps. Other programs that use the graphics card or the processor cost more. If it stays slow, lower `eye_max`.
 
-## Weapons
+## Models
 
-Eleven original models (nine weapons, two gloves) are built by script in Blender: `assets\blender\weapons.py`, exported
-to `assets\weapons\*.owm` by `export_weapons.py`. The sounds come from `tools\make_sounds.py`.
+All made for this mod, nothing is taken from the game. Rendered in Blender (the laser and crosshair are not shown):
+
+| ![Magnum](docs/models/magnum.jpg)<br>Magnum | ![Gold magnum](docs/models/gold_magnum.jpg)<br>Gold magnum | ![Hand cannon](docs/models/hand_cannon.jpg)<br>Hand cannon |
+| :---: | :---: | :---: |
+| ![Pump shotgun](docs/models/pump_shotgun.jpg)<br>Pump shotgun | ![Automatic shotgun](docs/models/auto_shotgun.jpg)<br>Automatic shotgun | ![Machine pistol](docs/models/machine_pistol.jpg)<br>Machine pistol |
+| ![Assault rifle](docs/models/assault_rifle.jpg)<br>Assault rifle | ![Minigun](docs/models/minigun.jpg)<br>Minigun | ![Crossbow](docs/models/crossbow.jpg)<br>Crossbow |
+| ![Gloves](docs/models/glove_left.jpg)<br>Gloves | ![Empty cases](docs/models/casings.jpg)<br>Empty cases | ![Muzzle flashes](docs/models/flash.jpg)<br>Muzzle flashes |
+
+`assets\blender\weapons.py` builds them by script: nine weapons, two gloves, empty cases, muzzle flashes, laser and
+crosshair. The `.blend` files are beside it; `export_weapons.py` writes the `assets\weapons\*.owm` files the mod loads and
+`pictures.py` renders the pictures above. The sounds are synthesised by `tools\make_sounds.py`.
 
 ## Tests
 
@@ -91,5 +118,5 @@ to `assets\weapons\*.owm` by `export_weapons.py`. The sounds come from `tools\ma
   the installer has been built: installs into a mock game folder and out again.
 - `tools\run_test.ps1`: runs the game hidden, silent and with a simulated headset; pictures and log go to `out\`.
 - `tools\play_test.ps1 'reload magnum' -Settings 'reload=1'`: simulated hands play a scene (`reload <weapon>`,
-  `point`, `pause`, `menu`).
+  `empty <weapon> <shots>`, `shoot <shots>`, `point`, `pause`, `menu`). `effect_time=10` slows down flash, slide and cases.
 - `tools\fps_test.ps1 -Level 5 -Hz 120`: frame rate and game speed, with a log of what else uses the graphics card.
