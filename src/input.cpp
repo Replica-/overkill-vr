@@ -187,8 +187,26 @@ void InputPollTest()
     fclose(f);
 }
 
+static int g_click;  // frames left of a press that the mod makes
+static float g_clickX, g_clickY;
+
+void InputClick(float x, float y)
+{
+    g_clickX = x;
+    g_clickY = y;
+    g_click = 60;
+}
+
 void InputFrame(const VrFrame &frame, const VrButtons &b, float a, float bScale, bool immersive)
 {
+    if (g_click > 0) {  // point, press, let go
+        g_click--;
+        g_active = true;
+        g_x = g_clickX;
+        g_y = g_clickY;
+        g_mouse[0] = g_click >= 15 && g_click < 35 ? 0x80 : 0;
+        return;
+    }
     if (g_test) return;
     int h = b.hand;
     g_active = frame.active && frame.hand[h];

@@ -89,6 +89,27 @@ static Pose From(const XrPosef &p)
 
 static XrPosef To(const Pose &p) { return { { p.q.x, p.q.y, p.q.z, p.q.w }, { p.p.x, p.p.y, p.p.z } }; }
 
+static bool g_canAskRate;
+static PFN_xrEnumerateDisplayRefreshRatesFB g_listRates;
+static PFN_xrRequestDisplayRefreshRateFB g_askRate;
+
+// Not every headset lets a program choose; then its own setting decides.
+static void AskRate()
+{
+    float want = IniFloat("rate", 90), rates[16];
+    uint32_t n = 0;
+    if (want <= 0) return;
+    if (!g_listRates || !g_askRate || XR_FAILED(g_listRates(g_session, 16, &n, rates)) || !n) {
+        Log("the headset's own setting decides its rate\n");
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        Log("headset offers %.1f Hz\n", rates[i]);
+        if (fabsf(rates[i] - want) < 1 && Ok(g_askRate(g_session, rates[i]), "RequestDisplayRefreshRateFB"))
+            Log("asked for %.1f Hz\n", rates[i]);
+    }
+}
+
 static bool LoadRuntime()
 {
     char manifest[MAX_PATH] = "", path[MAX_PATH * 2];
@@ -136,11 +157,19 @@ static bool LoadRuntime()
     PFN_xrCreateInstance create = nullptr;
     req.getInstanceProcAddr(XR_NULL_HANDLE, "xrCreateInstance", (PFN_xrVoidFunction *)&create);
     if (!create) return false;
-    const char *ext[] = { XR_KHR_D3D11_ENABLE_EXTENSION_NAME };
+    const char *ext[] = { XR_KHR_D3D11_ENABLE_EXTENSION_NAME, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME };
+    PFN_xrEnumerateInstanceExtensionProperties list = nullptr;
+    req.getInstanceProcAddr(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction *)&list);
+    uint32_t n = 0;
+    if (list && XR_SUCCEEDED(list(nullptr, 0, &n, nullptr))) {
+        std::vector<XrExtensionProperties> have(n, { XR_TYPE_EXTENSION_PROPERTIES });
+        if (XR_SUCCEEDED(list(nullptr, n, &n, have.data())))
+            for (auto &e : have) g_canAskRate |= !strcmp(e.extensionName, ext[1]);
+    }
     XrInstanceCreateInfo ci = { XR_TYPE_INSTANCE_CREATE_INFO };
     strcpy(ci.applicationInfo.applicationName, "overkill-vr");
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
-    ci.enabledExtensionCount = 1;
+    ci.enabledExtensionCount = g_canAskRate ? 2 : 1;
     ci.enabledExtensionNames = ext;
     if (!Ok(create(&ci, &g_instance), "CreateInstance")) return false;
 #define X(name)                                                                                              \
@@ -150,6 +179,10 @@ static bool LoadRuntime()
     }
     XR_FUNCTIONS(X)
 #undef X
+    if (g_canAskRate) {
+        req.getInstanceProcAddr(g_instance, "xrEnumerateDisplayRefreshRatesFB", (PFN_xrVoidFunction *)&g_listRates);
+        req.getInstanceProcAddr(g_instance, "xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction *)&g_askRate);
+    }
     XrInstanceProperties p = { XR_TYPE_INSTANCE_PROPERTIES };
     xrGetInstanceProperties(g_instance, &p);
     Log("OpenXR runtime: %s\n", p.runtimeName);
@@ -336,8 +369,11 @@ static bool StartHeadset()
     if (!Ok(xrCreateReferenceSpace(g_session, &rs, &g_local), "CreateReferenceSpace")) return false;
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     if (!Ok(xrCreateReferenceSpace(g_session, &rs, &g_head), "CreateReferenceSpace")) return false;
+    UINT sw, sh;
+    ScreenSize(&sw, &sh);
+    AskRate();
     return MakeChain(&g_eyeChain[0], g_eyeW, g_eyeH) && MakeChain(&g_eyeChain[1], g_eyeW, g_eyeH) &&
-           MakeChain(&g_hudChain, 1920, 1080) && MakeChain(&g_canvasChain, 1920, 1080) &&
+           MakeChain(&g_hudChain, sw, sh) && MakeChain(&g_canvasChain, sw, sh) &&
            MakeChain(&g_menuChain, kMenuW, kMenuH) && MakeActions();
 }
 
@@ -458,6 +494,11 @@ static void NextFrame()
     g_begun = true;
     g_render = st.shouldRender;
     g_time = st.predictedDisplayTime;
+    static XrDuration period;
+    if (st.predictedDisplayPeriod > 0 && llabs(st.predictedDisplayPeriod - period) > 200000) {
+        period = st.predictedDisplayPeriod;
+        Log("headset runs at %.1f Hz\n", 1e9 / period);
+    }
     if (!g_haveOrigin) Recentre();
 
     XrViewLocateInfo li = { XR_TYPE_VIEW_LOCATE_INFO };

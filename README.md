@@ -8,16 +8,23 @@ Made for a Vive Pro 2 with Valve Index controllers, through OpenXR (SteamVR).
 
 **State:** everything below was tested with a simulated headset. It has not been run on a real one yet.
 
-## Play
+## Install and play
+
+1. Run `overkill-vr-setup.exe`. It finds the game through Steam. It stops if another mod already uses `d3d9.dll`.
+2. Start SteamVR.
+3. Start *House of the Dead Overkill VR* from the desktop or the Start menu. It opens the House of the Dead menu; the
+   Start menu also has a shortcut for each of the nine levels.
+
+Without a headset the game stays flat. While the mod is installed, starting the game from Steam uses the headset as
+well. To take it out, uninstall it in Windows settings; your VR settings go with it.
+
+## Build
 
 ```powershell
-scripts\build.ps1            # needs Visual Studio with C++
-scripts\install.ps1          # copies the mod into the game folder
-scripts\play.ps1 -Level 1    # straight into a level, 1 to 9; without -Level: the game's own menus
+scripts\make_installer.ps1   # dist\overkill-vr-setup.exe; needs Visual Studio with C++ and Inno Setup 6
 ```
 
-Start SteamVR first; without a headset the game stays flat. `scripts\install.ps1 -Remove` takes the mod out again,
-your settings included.
+While developing: `scripts\build.ps1`, `scripts\install.ps1` (`-Remove` takes it out) and `scripts\play.ps1 -Level 1`.
 
 Levels are in 3D around you. Cutscenes, menus and the pause screen appear on a cinema screen.
 
@@ -62,12 +69,14 @@ Holding both sticks in for a second always opens the VR options, whatever the bu
 | `vr` | 1 | 0 plays flat |
 | `eye_max` | 2448 | largest picture per eye, in pixels; lower it if the frame rate drops |
 | `eye_scale` | 1 | factor on the size SteamVR recommends |
+| `rate` | 90 | rate to ask the headset for, in Hz, if it lets programs choose; 0 does not ask |
+| `screen_height` | 1440 | lines of the menus, cutscenes and in-game display (the game itself has 1080) |
 | `overlap` | 1 | shows each picture one frame later, so that heavy scenes reach 120 fps; 0 for the least delay |
 | `units_per_metre` | 100 | size of the world; more makes it look smaller |
 | `hud_distance` | 6 | metres |
 | `cinema` | 0 | 1 always the cinema screen, 2 never |
 
-The mod follows the rate of the headset. With an RTX 3080 and 2448x2448 per eye, levels 1, 4, 5, 6 and 7 ran at 120 fps
+The mod follows the rate of the headset; the log says which (`headset runs at`). On a Vive Pro 2 the VIVE software sets it. With an RTX 3080 and 2448x2448 per eye, levels 1, 4, 5, 6 and 7 ran at 120 fps
 in the simulator, with short dips; the others were only tried at 90. Other programs that use the graphics card or the
 processor can halve that. If it stays slow, lower `eye_max`.
 
@@ -78,7 +87,8 @@ to `assets\weapons\*.owm` by `export_weapons.py`. The sounds come from `tools\ma
 
 ## Tests
 
-- `scripts\test.ps1`: reload logic and stereo maths, without the game.
+- `scripts\test.ps1`: reload logic and stereo maths, without the game. It also runs `tests\test_installer.ps1` if
+  the installer has been built: installs into a mock game folder and out again.
 - `tools\run_test.ps1`: runs the game hidden, silent and with a simulated headset; pictures and log go to `out\`.
 - `tools\play_test.ps1 'reload magnum' -Settings 'reload=1'`: simulated hands play a scene (`reload <weapon>`,
   `point`, `pause`, `menu`).

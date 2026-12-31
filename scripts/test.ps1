@@ -13,3 +13,7 @@ foreach ($t in Get-ChildItem "$root\tests\test_*.cpp") {
 $lines | Set-Content -Encoding ascii $bat
 cmd /c $bat
 if ($LASTEXITCODE) { throw 'tests failed' }
+if (Test-Path "$root\dist\overkill-vr-setup.exe") {
+    & "$root\tests\test_installer.ps1"
+    if ($LASTEXITCODE) { throw 'installer test failed' }
+}

@@ -61,6 +61,13 @@ int IniInt(const char *key, int fallback)
 
 const char *OutDir() { return g_out; }
 
+void ScreenSize(UINT *w, UINT *h)
+{
+    static const int height = IniInt("screen_height", 1440);
+    *h = (UINT)(height < 720 ? 720 : height > 2160 ? 2160 : height) & ~1u;
+    *w = (*h * 16 / 9 + 1) & ~1u;
+}
+
 #define HOOKED(ret, name, ...)                             \
     typedef ret(STDMETHODCALLTYPE *name##_t)(__VA_ARGS__); \
     static name##_t o_##name;                              \
@@ -117,6 +124,7 @@ static float g_eyeMatrix[2][16];
 static bool g_immersive;             // this frame is drawn per eye
 static unsigned g_perspectiveDraws;  // in the scene, this frame
 static bool g_eyeImage;              // eye images were completed this frame
+static bool g_hudOld;                // the HUD layer still holds the frame before
 static double g_firstFrame;
 static char g_saveBase[MAX_PATH];    // set for one frame when a capture wants the eye images
 static double g_msGpu, g_msPresent;  // time spent waiting, since the last fps line
@@ -167,6 +175,8 @@ static void AddTwin(Dev *dev, IDirect3DTexture9 *game, UINT w, UINT h, D3DFORMAT
     if (t->kind == SCENE) {
         t->rw = g_eyeW;
         t->rh = g_eyeH;
+    } else if (t->kind == CANVAS) {
+        ScreenSize(&t->rw, &t->rh);
     }
     bool shared = t->kind == CANVAS;
     if (shared) f = D3DFMT_A8R8G8B8;
@@ -319,6 +329,12 @@ static Flat Sort(D3DPRIMITIVETYPE t, UINT prims, const void *v, UINT stride)
 
 template <class F> static HRESULT DrawCanvas(Dev *dev, F draw)
 {
+    if (g_hudOld) {
+        // The game paints its scene over the old picture and never clears it; this layer has no scene.
+        g_hudOld = false;
+        o_SetRenderTarget(dev, 0, g_canvas->surf[1]);  // also sets the viewport to all of it
+        o_Clear(dev, 0, nullptr, D3DCLEAR_TARGET, 0, 1, 0);
+    }
     BindTwin(dev, g_canvas, 0);
     bool scene = UseTextures(dev, 0);
     HRESULT hr = draw();
@@ -532,7 +548,7 @@ static bool KeepShot(Dev *dev, bool immersive)
     if (!on || failed || !immersive) return false;
     IDirect3DSurface9 *from[3] = { g_finalSurf[0], g_finalSurf[1], g_canvas->surf[1] };
     for (int i = 0; i < 3; i++) {
-        UINT w = i < 2 ? g_eyeW : g_canvas->w, h = i < 2 ? g_eyeH : g_canvas->h;
+        UINT w = i < 2 ? g_eyeW : g_canvas->rw, h = i < 2 ? g_eyeH : g_canvas->rh;
         if (!s.surf[i] && !MakeTarget(dev, w, h, D3DFMT_A8R8G8B8, true, &s.tex[i], &s.surf[i], &s.share[i])) failed = true;
         if (failed || FAILED(o_StretchRect(dev, from[i], nullptr, s.surf[i], nullptr, D3DTEXF_NONE))) return false;
     }
@@ -543,6 +559,41 @@ static bool KeepShot(Dev *dev, bool immersive)
     Shot &before = g_shots[!g_shotNow];
     if (before.full) WaitFor(before.drawn);
     return before.full;
+}
+
+// The game always opens its Typing menu; House of the Dead has its own, one press away. Looks at a
+// small copy of the picture for the two logos of the Typing menu (82 and 25 or more points match
+// there, none on other screens) and presses the entry, once, when started with typing:0.
+static void OpenShootingMenu(Dev *dev)
+{
+    static bool done = !strstr(GetCommandLineA(), "typing:0") || strstr(GetCommandLineA(), "worldname:");
+    static int tries;
+    static IDirect3DSurface9 *mini, *sys;
+    if (done || g_frame % 45) return;
+    const UINT W = 128, H = 72;
+    if (!mini && (FAILED(dev->CreateRenderTarget(W, H, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &mini, nullptr)) ||
+                   FAILED(dev->CreateOffscreenPlainSurface(W, H, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)))) {
+        done = true;
+        return;
+    }
+    D3DLOCKED_RECT lr;
+    if (FAILED(o_StretchRect(dev, g_canvas->surf[0], nullptr, mini, nullptr, D3DTEXF_NONE)) ||
+        FAILED(dev->GetRenderTargetData(mini, sys)) || FAILED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY)))
+        return;
+    int title = 0, entry = 0;
+    auto at = [&](UINT x, UINT y) { return (const BYTE *)lr.pBits + y * lr.Pitch + x * 4; };  // b, g, r
+    for (UINT y = 5; y < 11; y++)
+        for (UINT x = 3; x < 24; x++) title += at(x, y)[2] > 140 && at(x, y)[1] > 100 && at(x, y)[0] < 70;
+    for (UINT y = 59; y < 65; y++)
+        for (UINT x = 89; x < 107; x++) entry += at(x, y)[2] > 130 && at(x, y)[1] < 50 && at(x, y)[0] < 50;
+    sys->UnlockRect();
+    if (title > 40 && entry > 12 && tries < 4) {
+        tries++;
+        InputClick(0.76f, 0.85f);
+        Log("opening the House of the Dead menu\n");
+    } else if (tries) {
+        done = true;  // from here on the menus are the player's
+    }
 }
 
 static void FinishVrFrame(Dev *dev)
@@ -577,6 +628,8 @@ static void FinishVrFrame(Dev *dev)
     XrSubmit(im);
     g_saveBase[0] = 0;
 
+    if (!g_immersive) OpenShootingMenu(dev);
+
     // Decide how the next frame is drawn.
     static const int cinema = IniInt("cinema", 0);  // 0 automatic, 1 always, 2 never
     bool world = g_perspectiveDraws > 8 && g_proj.valid;
@@ -589,6 +642,7 @@ static void FinishVrFrame(Dev *dev)
     g_immersive = next;
     g_perspectiveDraws = 0;
     g_eyeImage = false;
+    g_hudOld = true;
     if (g_proj.valid) UpdateEyes();
     InputFrame(XrFrame(), XrButtons(), g_proj.a, g_proj.b, g_immersive);
 }
@@ -779,8 +833,8 @@ static HRESULT STDMETHODCALLTYPE h_StretchRect(Dev *dev, IDirect3DSurface9 *s, c
     if (!ts && !td) return o_StretchRect(dev, s, sr, d, dr, f);
     HRESULT hr = D3D_OK;
     for (int e = 0; e < (td && td->kind != CANVAS && g_immersive ? 2 : 1); e++)
-        hr = o_StretchRect(dev, ts ? ts->surf[ts->kind == CANVAS ? 0 : e] : s, ts && ts->kind == SCENE ? nullptr : sr,
-                           td ? td->surf[e] : d, td && td->kind == SCENE ? nullptr : dr, D3DTEXF_LINEAR);
+        hr = o_StretchRect(dev, ts ? ts->surf[ts->kind == CANVAS ? 0 : e] : s, ts && ts->rw != ts->w ? nullptr : sr,
+                           td ? td->surf[e] : d, td && td->rw != td->w ? nullptr : dr, D3DTEXF_LINEAR);
     return hr;
 }
 

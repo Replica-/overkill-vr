@@ -8,6 +8,7 @@
 void Log(const char *fmt, ...);
 int IniInt(const char *key, int fallback);
 float IniFloat(const char *key, float fallback);
+void ScreenSize(UINT *w, UINT *h);  // of the HUD and the cinema screen; the game itself uses 1920x1080
 
 struct Vec3 { float x, y, z; };
 struct Quat { float x, y, z, w; };

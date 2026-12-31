@@ -6,6 +6,7 @@ const char *OutDir();
 
 void InputPointer(float *x, float *y);  // where the game was told the pointer is, 0..1
 void InputStart(HWND window);  // hooks the cursor and DirectInput calls of the game
+void InputClick(float x, float y);       // press there once, instead of what the hands do
 void InputPollTest();          // reads <out>\input.txt, used by automated tests
 
 // a, b: x and y scale of the game's projection. immersive: aim through the game camera;
