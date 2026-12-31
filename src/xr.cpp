@@ -863,10 +863,13 @@ static void SimulateSubmit(const VrImages &im)
     }
     if (im.save && MenuIsOpen() && MenuPixels()) SaveTexture(MenuTexture(), im.save, "menu");
     if (im.save && !im.immersive && HintTexture()) SaveTexture(HintTexture(), im.save, "hint");
-    if (Recording() && im.immersive) {
+    // Cutscenes stay out of the film, the options panel does not; closing it takes the game a moment.
+    static DWORD panel;
+    if (MenuIsOpen()) panel = GetTickCount() | 1;
+    if (Recording() && (im.immersive || (panel && GetTickCount() - panel < 700))) {
         static ID3D11Texture2D *film;
         static ID3D11RenderTargetView *view;
-        ID3D11Texture2D *src = Shared(im.eye[1]);
+        ID3D11Texture2D *src = Shared(im.eye[1]), *canvas = Shared(im.canvas);
         if (src && !film) {
             D3D11_TEXTURE2D_DESC d;
             src->GetDesc(&d);
@@ -875,9 +878,23 @@ static void SimulateSubmit(const VrImages &im)
             if (SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &film))) g_dev->CreateRenderTargetView(film, nullptr, &view);
         }
         if (src && view) {
-            g_ctx->CopyResource(film, src);
-            DrawHands(src, view, 1);
-            RecordFrame(g_dev, g_ctx, film, Shared(im.hud));
+            const Pose &eye = g_shot.frame.eye[1];
+            const Fov &fov = g_shot.frame.fov[1];
+            const Quat straight = { 0, 0, 0, 1 };
+            if (im.immersive) {
+                const float d = (float)g_settings.distance;
+                g_ctx->CopyResource(film, src);
+                DrawHands(src, view, 1);
+                RecordPanel(g_dev, g_ctx, film, Shared(im.hud), eye, fov, { straight, { 0, 0, -d } }, d * im.tanX, d * im.tanY);
+            } else {
+                const float black[4] = { 0, 0, 0, 1 };
+                g_ctx->ClearRenderTargetView(view, black);
+                RecordPanel(g_dev, g_ctx, film, canvas, eye, fov, { straight, { 0, 0, -kCinemaDistance } }, kCinemaHalfWidth,
+                            kCinemaHalfWidth * 9 / 16);
+            }
+            if (MenuIsOpen() && MenuPixels())
+                RecordPanel(g_dev, g_ctx, film, MenuTexture(), eye, fov, MenuPose(), kMenuHalfWidth, kMenuHalfHeight);
+            RecordFrame(g_dev, g_ctx, film, nullptr);
         }
     }
     if (!im.immersive || !im.save) return;
@@ -942,7 +959,7 @@ void XrSubmit(const VrImages &images)
         SimulateHands();
         static const bool player = IniInt("player", 0) != 0;
         static double before;
-        if (player && RecordSeconds() >= 0) PlayerMove(&g_frame, &g_raw, fminf((float)(RecordSeconds() - before), 0.05f));
+        if (player && RecordSeconds() >= 0 && (g_immersive || MenuIsOpen())) PlayerMove(&g_frame, &g_raw, fminf((float)(RecordSeconds() - before), 0.05f));
         before = RecordSeconds();
         HandsUpdate(g_frame, g_raw, g_immersive, &g_buttons);
         return;

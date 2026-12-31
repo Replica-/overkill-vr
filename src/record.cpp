@@ -2,6 +2,8 @@
 #include "vr.h"
 #include "input.h"
 #include <d3d11.h>
+#include <d3dcompiler.h>
+#include <map>
 #include <emmintrin.h>
 #include <stdio.h>
 #include <string.h>
@@ -115,6 +117,101 @@ static void Blend(DWORD *out, const DWORD *scene, const DWORD *hud)
         }
         _mm_storeu_si128((__m128i *)(out + x), s);
     }
+}
+
+static const char kPanelShader[] = R"(
+Texture2D panel : register(t0);
+SamplerState smooth : register(s0);
+cbuffer c : register(b0) { float4 from, x, y, z, size; }  // the eye and its picture in the panel's own space
+void vs(uint i : SV_VertexID, out float4 o : SV_Position, out float2 uv : TEXCOORD) {
+    uv = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);
+    o = float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
+}
+float4 ps(float4 p : SV_Position, float2 uv : TEXCOORD) : SV_Target {
+    float3 d = z.xyz + x.xyz * uv.x + y.xyz * uv.y;
+    float2 hit = from.xy - d.xy * (from.z / d.z);
+    float2 at = float2(0.5 + hit.x / size.x * 0.5, 0.5 - hit.y / size.y * 0.5);
+    float2 px = fwidth(at) + 1e-6, edge = saturate(min(at, 1 - at) / px + 0.5);
+    float4 c = panel.Sample(smooth, at);
+    return d.z < 0 && from.z > 0 ? c * edge.x * edge.y : 0;
+}
+)";
+
+void RecordPanel(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *target, ID3D11Texture2D *panel,
+                 const Pose &eye, const Fov &f, const Pose &at, float halfW, float halfH)
+{
+    static ID3D11VertexShader *vs;
+    static ID3D11PixelShader *ps;
+    static ID3D11Buffer *buffer;
+    static ID3D11SamplerState *sampler;
+    static ID3D11BlendState *over;
+    static bool failed;
+    struct Copy { ID3D11Texture2D *t; ID3D11ShaderResourceView *v; };
+    static std::map<std::pair<UINT, UINT>, Copy> copies;
+    static std::map<ID3D11Texture2D *, ID3D11RenderTargetView *> targets;
+    if (failed || !panel || !target) return;
+    if (!vs) {
+        ID3DBlob *a = nullptr, *b = nullptr, *err = nullptr;
+        failed = FAILED(D3DCompile(kPanelShader, sizeof kPanelShader - 1, "panel", nullptr, nullptr, "vs", "vs_4_0", 0, 0, &a, &err)) ||
+                 FAILED(D3DCompile(kPanelShader, sizeof kPanelShader - 1, "panel", nullptr, nullptr, "ps", "ps_4_0", 0, 0, &b, &err));
+        if (failed) {
+            Log("panel shader: %s\n", err ? (char *)err->GetBufferPointer() : "?");
+            return;
+        }
+        D3D11_BUFFER_DESC bd = { 80, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
+        D3D11_SAMPLER_DESC sd = {};
+        sd.Filter = D3D11_FILTER_ANISOTROPIC;
+        sd.MaxAnisotropy = 8;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        D3D11_BLEND_DESC ld = {};
+        ld.RenderTarget[0] = { TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE,
+                               D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL };
+        failed = FAILED(dev->CreateVertexShader(a->GetBufferPointer(), a->GetBufferSize(), nullptr, &vs)) ||
+                 FAILED(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)) ||
+                 FAILED(dev->CreateBuffer(&bd, nullptr, &buffer)) || FAILED(dev->CreateSamplerState(&sd, &sampler)) ||
+                 FAILED(dev->CreateBlendState(&ld, &over));
+        if (failed) return;
+    }
+    D3D11_TEXTURE2D_DESC d, td;
+    panel->GetDesc(&d);
+    target->GetDesc(&td);
+    Copy &c = copies[{ d.Width, d.Height }];
+    if (!c.t) {
+        d.MipLevels = 0;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.CPUAccessFlags = 0;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        failed = FAILED(dev->CreateTexture2D(&d, nullptr, &c.t)) || FAILED(dev->CreateShaderResourceView(c.t, nullptr, &c.v));
+        if (failed) return;
+    }
+    ID3D11RenderTargetView *&view = targets[target];
+    if (!view && FAILED(dev->CreateRenderTargetView(target, nullptr, &view))) return;
+    ctx->CopySubresourceRegion(c.t, 0, 0, 0, 0, panel, 0, nullptr);
+    ctx->GenerateMips(c.v);
+    Pose e = Compose(Inverse(at), eye);
+    Vec3 z = Rotate(e.q, { f.l, f.u, -1 }), x = Rotate(e.q, { f.r - f.l, 0, 0 }), y = Rotate(e.q, { 0, f.d - f.u, 0 });
+    const float k[20] = { e.p.x, e.p.y, e.p.z, 0, x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, halfW, halfH };
+    ctx->UpdateSubresource(buffer, 0, nullptr, k, 0, 0);
+    D3D11_VIEWPORT vp = { 0, 0, (float)td.Width, (float)td.Height, 0, 1 };
+    ctx->OMSetRenderTargets(1, &view, nullptr);
+    ctx->OMSetBlendState(over, nullptr, 0xffffffff);
+    ctx->OMSetDepthStencilState(nullptr, 0);
+    ctx->RSSetState(nullptr);
+    ctx->RSSetViewports(1, &vp);
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs, nullptr, 0);
+    ctx->PSSetShader(ps, nullptr, 0);
+    ctx->PSSetConstantBuffers(0, 1, &buffer);
+    ctx->PSSetShaderResources(0, 1, &c.v);
+    ctx->PSSetSamplers(0, 1, &sampler);
+    ctx->Draw(3, 0);
+    ID3D11ShaderResourceView *none = nullptr;
+    ID3D11RenderTargetView *noTarget = nullptr;
+    ctx->PSSetShaderResources(0, 1, &none);
+    ctx->OMSetRenderTargets(1, &noTarget, nullptr);
 }
 
 void RecordFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx, ID3D11Texture2D *eye, ID3D11Texture2D *hud)
