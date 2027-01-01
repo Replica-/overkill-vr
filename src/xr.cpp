@@ -959,7 +959,7 @@ void XrSubmit(const VrImages &images)
         SimulateHands();
         static const bool player = IniInt("player", 0) != 0;
         static double before;
-        if (player && RecordSeconds() >= 0 && (g_immersive || MenuIsOpen())) PlayerMove(&g_frame, &g_raw, fminf((float)(RecordSeconds() - before), 0.05f));
+        if (player && RecordSeconds() >= 0 && (g_immersive || MenuIsOpen())) PlayerMove(&g_frame, &g_raw, fminf(fmaxf((float)(RecordSeconds() - before), 0), 0.05f));  // the film clock steps back at a cut
         before = RecordSeconds();
         HandsUpdate(g_frame, g_raw, g_immersive, &g_buttons);
         return;
