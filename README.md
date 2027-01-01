@@ -9,6 +9,8 @@ Made for a Vive Pro 2 with Valve Index controllers, through OpenXR (SteamVR).
 **State:** played on a Vive Pro 2 at 90 Hz; the newest features (VR options menu, realistic reload, shells, flashes,
 laser) have only been tried with a simulated headset.
 
+![Aiming the magnum in the first level](docs/play.jpg)
+
 ## Install and play
 
 1. Run `overkill-vr-setup.exe`. It finds the game through Steam. It stops if another mod already uses `d3d9.dll`.
@@ -35,6 +37,8 @@ Levels are in 3D around you. Cutscenes, menus and the pause screen appear on a c
 **B on the free hand** (the left one, usually) opens them at any time; the first time they open by themselves. Holding
 both sticks in for a second works too.
 
+![The VR options, with the pointer on the crosshair setting](docs/options.jpg)
+
 | Option | Choices |
 | --- | --- |
 | Reload | Arcade, Realistic |
@@ -60,6 +64,8 @@ With every crosshair but Normal, a shot goes exactly where the barrel points, ho
   The two shotguns have no magazine: take single shells from your belt and push them in under the gun, at any time and as
   many as fit. A hand that stays closed takes the next one when it is back at the belt. Shot empty, the pump shotgun wants its
   pump, the automatic one its handle, pulled back and let go once.
+
+![Taking a shell from the belt for the automatic shotgun](docs/reload.jpg)
 
 The magnum, machine pistol and assault rifle have magazines. The hand cannon (a revolver) and the crossbow always reload the
 arcade way. The minigun never needs reloading.
