@@ -1,4 +1,4 @@
-"""Scripts for run_test.ps1, played by simulated hands: play_test.py reload <weapon> | point | menu | back"""
+"""Scripts for run_test.ps1, played by simulated hands: play_test.py reload <weapon> | shells <weapon> <rounds> | point | menu | back"""
 import math
 import pathlib
 import struct
@@ -85,6 +85,39 @@ def empty(weapon, rounds):
     right(TRIGGER, hold=0.12)
     capture()
     right()
+
+
+def shells(weapon, rounds, count=2):
+    """Shoot a shotgun empty, push single shells into the tube, work the pump or handle, shoot again."""
+    d = (ROOT / "assets/weapons" / f"{weapon}.owm").read_bytes()
+    v = struct.unpack("<13f", d[44:96])
+    hold, slide, travel = v[6:9], v[9:12], v[12]
+    at = lambda p, back=0.0, up=0.0: [GUN[0] + p[0], GUN[1] + p[1] + up, GUN[2] + p[2] + back]
+    for _ in range(int(rounds)):
+        right(TRIGGER, hold=0.15)
+        right(hold=0.75)
+    capture()
+    belt = (-0.2, -0.6, -0.15)
+    for _ in range(int(count)):
+        left(belt)
+        left(belt, GRIP)
+        left(at(hold, 0.07, -0.19), GRIP)
+        capture()                                                 # shell in the hand, under the gun
+        left(at(hold, 0.02, -0.09), GRIP, hold=0.08)
+        capture()                                                 # going in
+        left(at(hold, 0.02, -0.09), GRIP, hold=0.3)
+        left(at(hold, 0.02, -0.09))
+    left(at(slide, 0, -0.03), pitch=0)
+    left(at(slide, 0, -0.03), GRIP, pitch=0)
+    capture()
+    left(at(slide, travel + 0.01, -0.03), GRIP, pitch=0)
+    capture()                                                     # pulled back
+    left(at(slide, travel + 0.01, -0.03), pitch=0)
+    left(belt)
+    right(TRIGGER, hold=0.12)
+    capture()
+    right(hold=1)
+    capture()
 
 
 def early(weapon, rounds):
@@ -205,5 +238,5 @@ def back():
 if sys.argv[-1] == "trigger":   # grab with the trigger in place of the grip
     GRIP = TRIGGER
     sys.argv.pop()
-{"reload": reload, "point": point, "menu": menu, "pause": pause, "empty": empty, "early": early, "shoot": shoot, "back": back}[sys.argv[1]](*sys.argv[2:])
+{"reload": reload, "point": point, "menu": menu, "pause": pause, "empty": empty, "early": early, "shells": shells, "shoot": shoot, "back": back}[sys.argv[1]](*sys.argv[2:])
 print(",".join(shots) + "|" + ";".join(["0.02:none", "0.02:R 0.16 -0.18 -0.42 0 0"] + events))

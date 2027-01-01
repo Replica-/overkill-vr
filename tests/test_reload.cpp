@@ -28,7 +28,7 @@ static float Side(Vec3 a) { return Length(a); }
 
 int main()
 {
-    for (const char *name : { "magnum", "gold_magnum", "auto_shotgun", "machine_pistol", "assault_rifle" }) {
+    for (const char *name : { "magnum", "gold_magnum", "machine_pistol", "assault_rifle" }) {
         Clip c = Load(name);
         Check(c.travel > 0, "has a magazine", name);
         // Gun held out front, turned and tilted, so that no axis is special.
@@ -151,6 +151,63 @@ int main()
         Check(!r.carrying && !r.magIn && r.falling, "a dropped magazine is gone", name);
         step(at(0.005f), true, false);
         Check(!r.magIn, "an empty hand loads nothing", name);
+    }
+    // Shotguns: shells go into the tube one at a time.
+    for (const char *name : { "pump_shotgun", "auto_shotgun" }) {
+        Clip c = Load(name);
+        Check(c.travel > 0, "can be loaded by hand", name);
+        Pose gun = { Mul({ 0, 0.17365f, 0, 0.98481f }, { 0.1305f, 0, 0, 0.99144f }), { 0.1f, -0.25f, -0.45f } };
+        const Vec3 waist = { 0, -0.62f, 0 };
+        const Pose away = { { 0, 0, 0, 1 }, { -0.5f, 0.3f, -0.1f } }, belt = { { 0, 0, 0, 1 }, waist + Vec3{ -0.2f, 0.05f, -0.1f } };
+        Pose port = Compose(Compose(gun, { { 0, 0, 0, 1 }, { 0, -0.05f, 0 } }), Inverse(Reload::ShellInHand(c, { { 0, 0, 0, 1 }, {} })));
+        auto slideAt = [&](float back) { return Compose(gun, { { 0, 0, 0, 1 }, c.slide + Vec3{ 0, 0, back } }); };
+        for (int locks = 0; locks < 2; locks++) {
+            Reload r;
+            int ammo = 4;
+            auto step = [&](Pose hand, bool grab, int frames = 1) {
+                unsigned all = 0;
+                for (int i = 0; i < frames; i++) {
+                    unsigned ev = r.StepTube(c, { gun, hand, true, grab, false, waist, ammo, 1 / 90.0f, !!locks, 6 });
+                    if (ev & EV_READY) ammo = r.rounds;
+                    all |= ev;
+                }
+                return all;
+            };
+            Check(step(away, false, 5) == 0 && r.slide == 0, "quiet at rest", name);
+            Check(step(belt, true) == EV_TAKE && r.carrying, "a shell from the belt", name);
+            Check(step(away, true, 30) == 0 && r.carrying, "stays in the hand", name);
+            Check((step(port, true, 30) & EV_READY) && ammo == 5 && !r.carrying, "goes in, one more round", name);
+            Check(!r.slideHeld, "the hand that loaded does not catch the handle", name);
+            Check(step(belt, true) == EV_TAKE, "the closed hand takes the next", name);
+            step(port, true, 30);
+            Check(ammo == 6, "six in the tube", name);
+            step(belt, true);
+            step(port, true, 60);
+            Check(ammo == 6 && r.carrying, "a full tube takes no more", name);
+            step(port, false);
+            Check(!r.carrying && r.falling && ammo == 6, "let go: it falls", name);
+            ammo = 0;  // shot empty
+            step(away, false, 10);
+            Check(r.slide == (locks ? c.travel : 0), "locks open only where it should", name);
+            for (int i = 0; i < 2; i++) {
+                step(belt, true);
+                step(port, true, 30);
+                step(away, false);
+            }
+            Check(ammo == 0 && r.pending == 2, "two in the tube, none in the chamber", name);
+            step(slideAt(r.slide), false);
+            unsigned ev = step(slideAt(r.slide), true);
+            Check(ev & EV_SLIDE, "hand finds the pump", name);
+            ev |= step(slideAt(c.travel), true, 3);
+            Check((ev & EV_RACK) && ammo == 0, "pulled back", name);
+            ev = step(slideAt(c.travel), false, 12);
+            Check((ev & EV_HOME) && ammo == 2 && !r.pending && !r.needRack, "forward again: loaded", name);
+            step(away, false, 10);
+            Check(r.slide == 0, "closed", name);
+            step(belt, true);
+            step(port, true, 30);
+            Check(ammo == 3, "topping up needs no pump", name);
+        }
     }
     printf(failures ? "%d failed\n" : "reload: all passed\n", failures);
     return failures != 0;

@@ -105,7 +105,7 @@ static void Paint()
         Row(ROW_BACK, "Back to the game", nullptr);
         switch (g_hover) {
         case ROW_RELOAD:
-            hint = s.reload == RELOAD_HANDS ? "Reload drops the clip; your other hand grabs one at the belt. Empty? Pull the slide."
+            hint = s.reload == RELOAD_HANDS ? "Load a clip or single shells from your belt. Shot empty? Pull the slide or pump."
                                             : "Aim outside the picture and press fire or reload.";
             break;
         case ROW_CROSS: {

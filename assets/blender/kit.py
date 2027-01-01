@@ -4,10 +4,11 @@ Blender axes: x right, y forward (muzzle), z up; the origin is where the palm cl
 """
 import contextlib
 import math
+import random
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector, noise
+from mathutils import Matrix, Vector, geometry, noise
 
 MM = 0.001
 
@@ -25,6 +26,18 @@ MATERIALS = {
     "polymer": ((0.14, 0.145, 0.14), 0.0, 0.62, (0.25, 0.255, 0.25)),
     "olive": ((0.29, 0.31, 0.20), 0.0, 0.62, (0.43, 0.45, 0.32)),
     "red": ((0.62, 0.08, 0.06), 0.0, 0.45, (0.80, 0.25, 0.20)),
+    "stainless": ((0.74, 0.73, 0.71), 0.55, 0.38, (0.84, 0.83, 0.81)),
+    "sight_black": ((0.10, 0.10, 0.105), 0.5, 0.55, (0.17, 0.17, 0.175)),
+    "antique": ((0.80, 0.61, 0.39), 0.65, 0.34, (0.92, 0.75, 0.51)),
+    "antique_bright": ((0.92, 0.76, 0.50), 0.75, 0.26, (0.98, 0.86, 0.62)),
+    "walnut": ((0.30, 0.135, 0.085), 0.0, 0.33, None),
+    "grip_rubber": ((0.085, 0.087, 0.09), 0.0, 0.68, None),
+    "shell_polymer": ((0.135, 0.137, 0.142), 0.0, 0.50, (0.165, 0.167, 0.172)),
+    "olive_polymer": ((0.20, 0.20, 0.175), 0.0, 0.56, (0.25, 0.25, 0.22)),
+    "phosphate": ((0.16, 0.16, 0.165), 0.8, 0.48, (0.24, 0.24, 0.245)),
+    "parkerized": ((0.33, 0.325, 0.30), 0.75, 0.50, (0.43, 0.42, 0.39)),
+    "smoke": ((0.17, 0.165, 0.155), 0.0, 0.30, (0.22, 0.215, 0.205)),
+    "groove": ((0.035, 0.035, 0.036), 0.1, 0.85, None),
     "bore": ((0.015, 0.015, 0.015), 0.2, 0.95, None),
     "string": ((0.75, 0.70, 0.58), 0.0, 0.85, None),
     # Light, not surfaces: colour, brightness, and how much it fades towards its outline.
@@ -36,6 +49,8 @@ MATERIALS = {
     "reticle": ((1.00, 0.16, 0.10), 1.0, 0.0, None),
 }
 
+
+GRAIN = {"walnut": ((0.17, 0.065, 0.04), 0.55)}  # darker streaks along z, and how much the handle leans forward
 
 PART = "body"   # part of the objects being made: body, magazine, slide or bolt
 ANCHORS = {}    # how the parts move, see moving()
@@ -142,8 +157,160 @@ def _finish(name, bm, mat, bevel, segments=2, limit=35):
     return obj
 
 
+def fillet(points):
+    """Outline from (y, z) or (y, z, r) corners; the latter are rounded off, starting r before the corner."""
+    out, n = [], len(points)
+    for i, p in enumerate(points):
+        here = Vector(p[:2])
+        r = p[2] if len(p) > 2 else 0
+        a, b = Vector(points[i - 1][:2]) - here, Vector(points[(i + 1) % n][:2]) - here
+        if r <= 0 or a.length < 1e-6 or b.length < 1e-6:
+            out.append(tuple(here))
+            continue
+        half = a.angle(b) / 2
+        if half > math.radians(89.5):
+            out.append(tuple(here))
+            continue
+        cut_back = min(r, a.length * 0.49, b.length * 0.49)
+        p0, p1 = here + a.normalized() * cut_back, here + b.normalized() * cut_back
+        r = cut_back * math.tan(half)
+        mid = here + (a.normalized() + b.normalized()).normalized() * (r / math.sin(half))
+        v0, v1 = p0 - mid, p1 - mid
+        sweep = math.atan2(v0.x * v1.y - v0.y * v1.x, v0.dot(v1))
+        steps = max(2, int(abs(math.degrees(sweep)) / 9))
+        for k in range(steps + 1):
+            c, s = math.cos(sweep * k / steps), math.sin(sweep * k / steps)
+            out.append((mid.x + v0.x * c - v0.y * s, mid.y + v0.x * s + v0.y * c))
+    return out
+
+
+class trace:
+    """Turns outlines measured in a picture, in pixels, into millimetres; x0, y0 is the palm, turn the picture's tilt."""
+    def __init__(self, scale, x0, y0, turn=0.0):
+        self.scale, self.x0, self.y0 = scale, x0, y0
+        self.c, self.s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+
+    def at(self, x, y):
+        x, y = (x - self.x0) * self.scale, (y - self.y0) * self.scale
+        return x * self.c + y * self.s, x * self.s - y * self.c
+
+    def __call__(self, points):
+        return fillet([(*self.at(*p[:2]), *(r * self.scale for r in p[2:])) for p in points])
+
+
+def extrude(name, half, mat, bevel=0.6, segments=2, limit=35):
+    """Body symmetric in x, running along y: [(half width, z, y start, y end), ...] from top to bottom."""
+    bm = bmesh.new()
+    ring_ = half + [(-x, z, a, b) for x, z, a, b in reversed(half)]
+    ends = [[bm.verts.new((p[0], p[e], p[1])) for p in ring_] for e in (2, 3)]
+    n = len(ring_)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((ends[0][i], ends[0][j], ends[1][j], ends[1][i]))
+    for e in ends:  # across, so that slanted ends stay clean
+        for i in range(len(half) - 1):
+            bm.faces.new((e[i], e[i + 1], e[n - 2 - i], e[n - 1 - i]))
+    return _finish(name, bm, mat, bevel, segments, limit)
+
+
+def taper(obj, stops):
+    """Scale the width along y: [(y, factor), ...]."""
+    for v in obj.data.vertices:
+        y = v.co.y / MM
+        for (a, f), (b, g) in zip(stops, stops[1:]):
+            if y <= b or (b, g) == stops[-1]:
+                k = min(max((y - a) / (b - a), 0), 1)
+                v.co.x *= f + (g - f) * k
+                break
+
+
+def hoop(name, outer, inner, width, mat, x=0.0, bevel=1.0, segments=3, steps=72):
+    """Plate with one opening, such as a trigger guard; both outlines must be seen whole from the middle of the opening."""
+    cy, cz = (sum(p[i] for p in inner) / len(inner) for i in (0, 1))
+
+    def reach(outline, dy, dz):
+        best = 0
+        for (a, b), (c, d) in zip(outline, outline[1:] + outline[:1]):
+            a, b, c, d = a - cy, b - cz, c - cy, d - cz
+            k = (c - a) * dz - (d - b) * dy
+            if abs(k) < 1e-9:
+                continue
+            u = (b * dy - a * dz) / k
+            if 0 <= u <= 1:
+                best = max(best, (a + (c - a) * u) * dy + (b + (d - b) * u) * dz)
+        return best
+
+    turns = sorted({round(2 * math.pi * i / steps, 4) for i in range(steps)} |
+                   {round(math.atan2(p[1] - cz, p[0] - cy) % (2 * math.pi), 4) for p in outer})
+    turns = [t for t, u in zip(turns, turns[1:] + [9]) if u - t > 0.012]
+    bm = bmesh.new()
+    v = []
+    for outline in (outer, inner):
+        for s in (-1, 1):
+            row = []
+            for t in turns:
+                r = reach(outline, math.cos(t), math.sin(t))
+                row.append(bm.verts.new((x + s * width / 2, cy + r * math.cos(t), cz + r * math.sin(t))))
+            v.append(row)
+    n = len(turns)
+    for i in range(n):
+        j = (i + 1) % n
+        for a, b in ((0, 1), (1, 3), (3, 2), (2, 0)):
+            bm.faces.new((v[a][i], v[a][j], v[b][j], v[b][i]))
+    return _finish(name, bm, mat, bevel, segments)
+
+
+def oval(name, profile, mat, y, z, ry, rz, lean=0.0, sides=36):
+    """Flattened dome on the side of a part: [(x, share of the radius), ...], leaning by so many degrees."""
+    obj = lathe(name, profile, mat, axis="x", sides=sides)
+    c, s = math.cos(math.radians(lean)), math.sin(math.radians(lean))
+    for v in obj.data.vertices:
+        u, w = v.co.y * ry, v.co.z * rz
+        v.co.y, v.co.z = u * c + w * s + y * MM, w * c - u * s + z * MM
+    return obj
+
+
+def ring(name, y, z, radius, thick, mat, x=0.0, sides=28):
+    """Ring to look through along y."""
+    t = thick
+    lathe(name, [(y - t, radius), (y - t * 0.5, radius + t * 0.8), (y + t * 0.5, radius + t * 0.8), (y + t, radius),
+                 (y + t * 0.5, radius - t * 0.8), (y - t * 0.5, radius - t * 0.8), (y - t, radius)], mat, x, z, sides)
+
+
+def pebbles(name, outline, x, side, pitch, radius, height, mat, seed=3):
+    """Grain of moulded rubber: low domes strewn over the inside of an outline."""
+    rng = random.Random(seed)
+    lo, hi = [min(p[i] for p in outline) for i in (0, 1)], [max(p[i] for p in outline) for i in (0, 1)]
+
+    def inside(y, z):
+        hit = False
+        for (a, b), (c, d) in zip(outline, outline[1:] + outline[:1]):
+            if (b > z) != (d > z) and y < (c - a) * (z - b) / (d - b) + a:
+                hit = not hit
+        return hit
+
+    bm = bmesh.new()
+    rows, cols = int((hi[1] - lo[1]) / (pitch * 0.87)), int((hi[0] - lo[0]) / pitch)
+    for r in range(rows + 1):
+        for c in range(cols + 1):
+            y = lo[0] + (c + 0.5 * (r % 2) + 0.28 * rng.uniform(-1, 1)) * pitch
+            z = lo[1] + (r + 0.28 * rng.uniform(-1, 1)) * pitch * 0.87
+            if not inside(y, z):
+                continue
+            turn, size = rng.random() * 6.3, radius * rng.uniform(0.8, 1.15)
+            base, top = ([bm.verts.new((x + side * h, y + size * k * math.cos(turn + i * math.pi / 3) * rng.uniform(0.85, 1.1),
+                                        z + size * k * math.sin(turn + i * math.pi / 3))) for i in range(6)]
+                         for h, k in ((-0.05, 1), (height, 0.6)))
+            for i in range(6):
+                bm.faces.new((base[i], base[(i + 1) % 6], top[(i + 1) % 6], top[i]))
+            bm.faces.new(top)
+    return _finish(name, bm, mat, 0)
+
+
 def plate(name, points, width, mat, x=0.0, bevel=1.2, segments=2):
     """Side outline [(y, z), ...] given a thickness, centred on x."""
+    if bevel >= 4:
+        return _pad(name, points, width, mat, x, bevel, segments)
     bm = bmesh.new()
     sides = [[bm.verts.new((x + s * width / 2, y, z)) for y, z in points] for s in (-1, 1)]
     bm.faces.new(sides[0])
@@ -153,6 +320,50 @@ def plate(name, points, width, mat, x=0.0, bevel=1.2, segments=2):
         j = (i + 1) % n
         bm.faces.new((sides[0][i], sides[1][i], sides[1][j], sides[0][j]))
     return _finish(name, bm, mat, bevel, segments)
+
+
+def _pad(name, points, width, mat, x, r, steps):
+    """A plate with wide round edges: the sides rise with the distance from the outline, so nothing can fold over."""
+    line = []
+    for a, b in zip(points, points[1:] + points[:1]):
+        a, b = Vector(a), Vector(b)
+        n = max(1, round((b - a).length / 2.5))
+        line += [a.lerp(b, i / n) for i in range(n)]
+    edges = list(zip(line, line[1:] + line[:1]))
+    area = sum(a.x * b.y - b.x * a.y for a, b in edges)
+
+    def away(p):
+        best = 1e9
+        for a, b in edges:
+            d = b - a
+            k = min(max((p - a).dot(d) / max(d.length_squared, 1e-12), 0), 1)
+            best = min(best, (p - a - d * k).length)
+        return best
+
+    n, spots = len(line), list(line)
+    for k in range(1, steps + 1):
+        d = r * (1 - math.cos(math.pi / 2 * k / steps))
+        for i in range(n):
+            t = (line[(i + 1) % n] - line[i - 1]).normalized()
+            p = line[i] + Vector((-t.y, t.x)) * (d if area > 0 else -d)
+            if away(p) > d * 0.97 and all((p - q).length > d * 0.12 + 0.15 for q in spots[-3:]):
+                spots.append(p)
+    flat, _, faces, origin = geometry.delaunay_2d_cdt(spots, [(i, (i + 1) % n) for i in range(n)], [], 1, 1e-5)[:4]
+    rim = {o: i for i, from_ in enumerate(origin) for o in from_ if o < n}
+    bm = bmesh.new()
+    sides = []
+    for s in (-1, 1):
+        row = []
+        for i, p in enumerate(flat):
+            d = 0 if any(o < n for o in origin[i]) else min(away(p), r)
+            row.append(bm.verts.new((x + s * (width / 2 - r + math.sqrt(max(r * r - (r - d) ** 2, 0))), p.x, p.y)))
+        sides.append(row)
+        for f in faces:
+            bm.faces.new([row[i] for i in f])
+    for i in range(n):
+        a, b = rim[i], rim[(i + 1) % n]
+        bm.faces.new((sides[0][a], sides[0][b], sides[1][b], sides[1][a]))
+    return _finish(name, bm, mat, 0)
 
 
 def box(name, y0, y1, z0, z1, width, mat, x=0.0, bevel=1.0):
@@ -208,7 +419,7 @@ def rod(name, a, b, radius, mat, sides=16):
     return _finish(name, bm, mat, 0)
 
 
-def strap(name, path, width, thick, mat, x=0.0, bevel=0.8, closed=False):
+def strap(name, path, width, thick, mat, x=0.0, bevel=0.8, closed=False, segments=2):
     """Flat band following a side path [(y, z), ...]: trigger guards, triggers, slings."""
     pts = [Vector(p) for p in path]
     n = len(pts)
@@ -221,7 +432,7 @@ def strap(name, path, width, thick, mat, x=0.0, bevel=0.8, closed=False):
         outer.append(tuple(p + side))
         inner.append(tuple(p - side))
     if not closed:
-        return plate(name, outer + list(reversed(inner)), width, mat, x, bevel)
+        return plate(name, outer + list(reversed(inner)), width, mat, x, bevel, segments)
     bm = bmesh.new()
     v = [[bm.verts.new((x + s * width / 2, *q)) for q in ring] for ring in (outer, inner) for s in (-1, 1)]
     for i in range(n):

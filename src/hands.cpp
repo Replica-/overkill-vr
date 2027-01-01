@@ -102,7 +102,7 @@ bool HandsWantRecentre()
     return r;
 }
 
-static void Handle(unsigned ev, int gunHand, const GameGun &gun)
+static void Handle(unsigned ev, int gunHand, const GameGun &gun, int rounds)
 {
     if (ev & EV_EJECT) {
         GameSetAmmo(gun.ammo > 0 ? 1 : 0);
@@ -127,7 +127,7 @@ static void Handle(unsigned ev, int gunHand, const GameGun &gun)
         Sound("slam");
         Buzz(gunHand, 0.7f, 0.04f);
     }
-    if (ev & EV_READY) GameSetAmmo(gun.capacity);
+    if (ev & EV_READY) GameSetAmmo(rounds);
 }
 
 void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, VrButtons *out)
@@ -230,7 +230,8 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
     if (fired) Log("shot, %d left\n", gun.ammo);
     const Clip &c = WeaponClip(gun.model);
     // An empty gun with a magazine stays open.
-    bool open = gun.ammo <= 0 && gun.capacity > 0 && c.travel > 0;
+    const bool tube = gun.model == MODEL_PUMP || gun.model == MODEL_AUTO_SHOTGUN;
+    bool open = gun.ammo <= 0 && gun.capacity > 0 && c.travel > 0 && gun.model != MODEL_PUMP;
     g_ray = { held.q, held.p + Rotate(held.q, action.muzzle) };
     g_haveRay = true;
     if (!MenuIsOpen()) AddPointer({ frame.eye[0].q, (frame.eye[0].p + frame.eye[1].p) * 0.5f });
@@ -252,7 +253,7 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
     // While there is something to grab the free hand's trigger does it too, and throws no grenade.
     ReloadInput in = { held, frame.grip[other], frame.hand[other], false, out->reload,
                        (frame.eye[0].p + frame.eye[1].p) * 0.5f + Vec3{ 0, -0.62f + g_settings.waist * 0.01f, 0 },
-                       gun.ammo, dt, action.slide > 0 };
+                       gun.ammo, dt, tube ? gun.model != MODEL_PUMP : action.slide > 0, gun.capacity };
     static bool grabBefore, triggerGrabs;
     bool trigger = raw.down[other][B_TRIGGER];
     if (!trigger) triggerGrabs = false;
@@ -260,20 +261,20 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
     if (triggerGrabs && g_settings.bind[ACT_GRENADE] == B_COUNT + B_TRIGGER) out->grenade = false;
     bool grab = Pressed(raw, ACT_GRAB, h) || triggerGrabs;
     in.grab = grab;
-    unsigned happened = r.Step(c, in);
+    unsigned happened = tube ? r.StepTube(c, in) : r.Step(c, in);
     if (grab && !grabBefore && !r.carrying && !r.slideHeld) {
         Vec3 d = in.hand.p - in.waist;
         Log("grabbed nothing: %.2f m above the belt, %.2f m from the body, clip %s\n", d.y, sqrtf(d.x * d.x + d.z * d.z),
             r.magIn ? "in" : "out");
     }
     grabBefore = grab;
-    Handle(happened, h, gun);
+    Handle(happened, h, gun, tube ? r.rounds : gun.capacity);
     ammoBefore = GameHeld().ammo;  // rounds taken out by hand were not fired
     Add(gun.model, PART_BODY, held);
     Add(gun.model, PART_SLIDE, held, fmaxf(r.slide, moved.slide));
     float pull = r.slide / c.travel;
     Add(gun.model, PART_BOLT, held, fmaxf(action.travel * (open && !r.closing && !r.slideHeld ? 1 : pull), moved.bolt));
-    if (r.magIn) Add(gun.model, PART_MAGAZINE, held);
+    if (r.magIn && !tube) Add(gun.model, PART_MAGAZINE, held);
     if (r.carrying) Add(gun.model, PART_MAGAZINE, r.mag);
     if (r.falling) Add(gun.model, PART_MAGAZINE, r.fall);
     if (in.tracked) {
@@ -281,12 +282,16 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
         static float onto;
         static Pose last;
         Pose hand = in.hand;
-        if (r.slideHeld) {
+        auto inHand = [&](const Pose &p) { return tube ? Reload::ShellInHand(c, p) : Reload::InHand(c, p); };
+        if (r.slideHeld && tube) {  // from below: palm up, the arm coming from the side and behind
+            Quat under = Mul({ 0, other ? -0.3007f : 0.3007f, 0, 0.9537f }, { 0, 0, other ? -0.70711f : 0.70711f, 0.70711f });
+            last = Compose(held, { under, c.slide + Vec3{ 0, 0, r.slide } });
+        } else if (r.slideHeld) {
             // From above, knuckles across, thumb towards the player, the wrist 35 degrees back.
             Quat over = Mul({ 0, other ? -0.3007f : 0.3007f, 0, 0.9537f }, { 0.70711f, other ? 0.70711f : -0.70711f, 0, 0 });
             last = Compose(held, { over, c.slide + Vec3{ 0, 0, r.slide } });
         } else if (r.guiding) {
-            last = Compose(r.mag, Inverse(Reload::InHand(c, { { 0, 0, 0, 1 }, {} })));
+            last = Compose(r.mag, Inverse(inHand({ { 0, 0, 0, 1 }, {} })));
         }
         onto = r.slideHeld || r.guiding ? fminf(onto + dt / 0.08f, 1) : fmaxf(onto - dt / 0.12f, 0);
         if (onto > 0) {
@@ -303,7 +308,7 @@ void HandsUpdate(const VrFrame &frame, const RawButtons &all, bool immersive, Vr
             float turn = atan2f(-f.x, -f.z) / 2;
             Quat q = { 0, sinf(turn), 0, cosf(turn) };
             Pose belt = { q, in.waist + Rotate(q, { other ? 0.2f : -0.2f, 0, -0.16f }) };
-            Add(gun.model, PART_MAGAZINE, Reload::InHand(c, Compose(belt, { { 0.70711f, 0, 0, 0.70711f }, {} })));
+            Add(gun.model, PART_MAGAZINE, inHand(Compose(belt, { { 0.70711f, 0, 0, 0.70711f }, {} })));
         }
     }
 }

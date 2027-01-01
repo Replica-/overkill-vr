@@ -2,7 +2,8 @@
 import math
 import random
 
-from kit import (action, arc, box, cut, empty, flame, grip, guard, lathe, moving, part, plate, ribs, rod, screw, strap, trigger, tube)
+from kit import (action, arc, box, cut, empty, extrude, flame, grip, guard, hoop, lathe, moving, oval, part, pebbles, plate, ribs,
+                 ring, rod, screw, strap, taper, trace, trigger, tube)
 
 
 def magazine_rounds(y, z, radius, length):
@@ -14,280 +15,532 @@ def magazine_rounds(y, z, radius, length):
 
 # ---- pistols ----------------------------------------------------------------
 
-def heavy_pistol(body, small, handle, trim):
-    """Big-bore automatic with a ribbed, flat-topped barrel."""
-    # frame and dust cover
-    plate("frame", [(-34, 32), (-38, 46), (-30, 52), (128, 52), (128, 40), (120, 33), (52, 33), (46, 27), (22, 27),
-                    (14, 30), (8, 24), (-18, 24)], 25, body, bevel=1.6)
-    # slide: rear block with an angled front
-    with part("slide"):
-        plate("slide", [(-44, 53), (-46, 72), (-40, 84), (62, 84), (76, 66), (78, 53)], 29, body, bevel=2.2, segments=3)
-        ribs("serration", -36, -8, 8, 56, 79, 30.4, body, 1.7, 3)
-    # fixed barrel: trapezoid shroud with rib and vents
-    plate("shroud", [(66, 53), (80, 53), (172, 53), (178, 58), (178, 78), (172, 84), (64, 84), (78, 66)], 24, body,
-          bevel=3.4, segments=3)
-    box("rib", 64, 174, 84, 88, 11, body, bevel=0.8)
-    for i in range(6):
-        y = 82 + i * 14
-        for s in (-1, 1):
-            plate(f"vent{i}{s}", [(y, 74), (y + 9, 74), (y + 6, 80), (y - 3, 80)], 0.6, "bore", s * 12.0, 0)
-    tube("barrel", 150, 181, 10.5, 6.4, small, z=68, depth=70)
-    # ejection port, extractor, chambered round
-    with part("slide"):
-        plate("port", [(16, 68), (52, 68), (52, 80), (16, 80)], 1.0, "bore", 14.3, 0)
-        lathe("round", [(20, 0), (20, 5.2), (46, 5.2), (50, 3.5), (50, 0)], "brass", 11.5, 73, 20)
-        box("extractor", -2, 14, 70, 74, 1.6, small, 14.6, 0.4)
-    # sights
-    plate("front_sight", [(156, 87), (170, 87), (170, 95), (163, 95)], 3.4, small, bevel=0.4)
-    with part("slide"):
-        for s in (-1, 1):
-            plate(f"rear_sight{s}", [(-38, 83), (-24, 83), (-26, 92), (-37, 92)], 4.6, small, s * 4.6, 0.5)
-            lathe(f"dot{s}", [(-38.6, 0), (-38.6, 1.2), (-38, 1.2)], "red", s * 4.6, 88.5, 12)
-    # hammer, safety, slide stop, magazine catch
-    plate("hammer", [(-46, 56), (-40, 56), (-42, 70), (-50, 79), (-57, 78), (-55, 73), (-49, 68)], 8, small, bevel=1)
-    with part("slide"):
-        for s in (-1, 1):
-            plate(f"safety{s}", [(-34, 60), (-20, 58), (-20, 63), (-32, 66)], 3, small, s * 15.4, 0.8)
-    plate("slide_stop", [(24, 44), (56, 46), (56, 50), (24, 50)], 3, small, -13.4, 0.8)
-    screw("pin", 88, 44, 12.5, 3)
-    screw("pin2", -6, 40, 12.5, 2.4)
-    # handle
-    outline = [(-28, 30), (13, 28), (12, 10), (6, -18), (0, -52), (-6, -66), (-50, -66), (-52, -58), (-46, -28),
-               (-40, 0), (-42, 18)]
-    grip(outline, 31, handle, (-34, 14, -2, -50, -9))
-    plate("backstrap", [(-42, 34), (-34, 34), (-36, 6), (-44, -28), (-50, -62), (-56, -62), (-52, -28), (-45, 0),
-                        (-47, 18), (-58, 32), (-54, 38)], 16, body, bevel=2.4, segments=3)
-    lathe("medallion_r", [(15.3, 0), (15.3, 6), (16.6, 5.4), (16.6, 0)], trim, z=17, axis="x", at=-15, sides=28)
-    lathe("medallion_l", [(-15.3, 0), (-15.3, 6), (-16.6, 5.4), (-16.6, 0)], trim, z=17, axis="x", at=-15, sides=28)
-    plate("well", [(-10, -60), (-45, -60), (-46, -66.4), (-10, -66.4)], 23, "bore", bevel=0)
-    with part("magazine"):
-        plate("magazine", [(-7, -65), (-49, -65), (-51, -74), (-2, -74)], 25, small, bevel=1.6)
-        plate("mag_body", [(-11, -66), (-44, -66), (-30, 22), (3, 22)], 20, "steel", bevel=1.4)
-        for i in range(5):
-            lathe(f"mag_hole{i}", [(10, 0), (10.2, 2.2)], "brass", z=-48 + i * 13, axis="x", at=-33 + i * 2, sides=14)
-        magazine_rounds(-24, 24, 5, 26)
-    lathe("chamber", [(4, 0), (4, 8.5), (70, 8.5), (70, 0)], small, 0, 68, 28)
-    moving((0, -13.5, 22), (0, -27.5, -66), (0, -28, -66), (0, -20, 70), 36)
-    action((15, 34, 78), 36)
-    guard(8, 62, 30, 34, body, 11)
-    trigger(24, 29, small, 8)
-    empty("muzzle", 182, 68)
-
-
 def magnum():
-    heavy_pistol("blued", "steel", "wood", "brass")
+    desert_pistol("stainless", "sight_black", "grip_rubber")
 
 
 def gold_magnum():
-    heavy_pistol("gold", "bright", "ivory", "gold")
-    # inlaid scrolls along the slide and shroud
+    desert_pistol("gold", "bright", "ivory")
+
+
+def desert_pistol(metal, small, handle):
+    """Big gas-operated automatic: fixed barrel, slide with long side arms, wraparound rubber handle."""
+    t = trace(0.1748, 451, 504)
+    bore = t.at(0, 124)[1]
+    # frame: tang, front strap with a flared foot, and the guard with its hooked front
+    plate("frame", t([(20, 312, 6), (70, 288, 20), (165, 264), (1400, 264), (1400, 297, 4), (950, 297, 60), (860, 324, 10),
+                      (610, 324, 30), (572, 400, 40), (592, 478, 24), (548, 515, 45), (505, 795, 40), (536, 866, 8),
+                      (526, 880, 4), (162, 880, 20), (130, 850, 8), (130, 826), (232, 480), (252, 440, 30), (222, 370, 50),
+                      (150, 318, 60)]), 25, metal, bevel=2.6, segments=4)
+    outer = t([(560, 322), (950, 292, 60), (850, 350, 70), (820, 420, 30), (826, 500, 12), (800, 504, 10),
+                             (640, 504, 70), (570, 478, 20)])
+    hole = t([(655, 325, 30), (735, 325, 40), (790, 365, 20), (801, 400, 20), (797, 484, 14), (690, 488, 40), (625, 468, 40),
+              (584, 405, 40), (595, 360, 40)])
+    hoop("guard", outer, hole, 14, metal, bevel=1.4)
+    strap("trigger", t([(650, 318), (634, 355, 40), (610, 405, 60), (625, 450, 40), (650, 476)]), 8, 4.4, metal, bevel=1.2)
+    # slide: block over the breech, then an arm along each side of the barrel
+    with part("slide"):
+        plate("slide", t([(165, 271), (176, 205), (206, 108, 30), (240, 73, 14), (400, 73, 20), (448, 58, 14), (668, 58, 8),
+                          (672, 150, 30), (694, 205, 16), (1407, 205, 2), (1407, 271)]), 31, metal, bevel=2.4, segments=4)
+        dark = t([(190, 196), (655, 196), (632, 268), (172, 268)])
+        plate("serration_floor", dark, 31.2, "steel", bevel=0)
+        for i in range(19):
+            x = 184 + i * 24.5
+            plate(f"serration{i}", t([(x + 11, 194), (x + 30.5, 194), (x + 12.5, 269), (x - 7, 269)]), 32.0, metal, bevel=0.35,
+                  segments=1)
+        for s in (-1, 1):
+            plate(f"safety{s}", t([(262, 95, 20), (428, 92, 12), (432, 125, 14), (330, 170, 30), (290, 182, 40),
+                                   (248, 138, 40)]), 2.6, metal, s * 16.2, 0.7, 3)
+            plate(f"safety_pad{s}", t([(338, 108, 6), (420, 106, 6), (416, 125, 6), (345, 146, 6)]), 1.2, "steel", s * 17.3,
+                  0.4)
+            for x, mat in ((367, "red"), (407, "groove")):
+                y, z = t.at(x, 177)
+                lathe(f"safety_dot{s}{x}", [(s * 15, 0), (s * 15, 1.7), (s * 15.9, 1.6), (s * 15.9, 0)], mat, z=z, axis="x",
+                      at=y, sides=18)
+        y, z = t.at(292, 134)
+        screw("safety_screw", y, z, 17.3, 4.0, metal)
+        for s in (-1, 1):
+            plate(f"rear_sight{s}", t([(279, 28, 4), (312, 30, 6), (366, 74), (330, 84), (286, 84)]), 5, small, s * 4.6, 0.5)
+        plate("rear_base", t([(284, 58), (345, 58), (366, 74), (330, 84), (286, 84)]), 14, small, bevel=0.5)
+    # barrel: round at the breech, then tapering to a flat top; the block at the muzzle is as wide as the slide
+    a, b, c = (t.at(x, 0)[0] for x in (640, 850, 1000))
+    lathe("barrel_root", [(a, 0), (a, 9.3), (b, 9.3), (b + 0.2, 8.8), (c, 8.8), (c, 0)], metal, 0, bore, 48)
+    z = [t.at(0, p)[1] for p in (70, 74, 92, 120, 160, 210)]
+    start = [t.at(x, 0)[0] for x in (903, 905, 908, 922, 975, 985)]
+    front = t.at(1578, 0)[0]
+    extrude("barrel", [(4.6, z[0], start[0], front), (6.6, z[1], start[1], front), (9.6, z[2], start[2], front),
+                       (12.3, z[3], start[3], front), (13.0, z[4], start[4], front), (13.0, z[5], start[5], front - 2)], metal,
+            0.9, 3)
+    plate("underlug", t([(668, 161), (1404, 161), (1404, 268), (668, 268)]), 27.4, metal, bevel=0.8)
+    plate("muzzle_block", t([(1412, 161), (1581, 161), (1566, 205, 6), (1531, 275, 4), (1412, 275)]), 31, metal, bevel=2.2,
+          segments=4)
+    tip = t.at(1581, 0)[0]
+    tube("bore_ring", tip - 20, tip + 0.5, 8.4, 6.4, metal, z=bore, depth=70)
+    plate("front_sight", t([(1476, 68), (1524, 34, 8), (1548, 34, 3), (1548, 82), (1490, 82)]), 3.6, small, bevel=0.5)
+    plate("front_base", t([(1470, 66), (1566, 66), (1566, 80), (1470, 80)]), 7, small, bevel=0.5)
+    # hammer, slide stop, bolt and pins
+    plate("hammer", t([(113, 92, 6), (150, 88, 10), (200, 104), (236, 112), (200, 250), (158, 250), (166, 190, 40),
+                       (122, 110, 8)]), 8, metal, bevel=1, segments=3)
+    for i in range(6):
+        y, _ = t.at(128 + i * 11, 0)
+        z = t.at(0, 93 + i * 2)[1]
+        box(f"spur{i}", y, y + 1.0, z - 1, z + 0.7, 8.2, metal, bevel=0.2)
     for s in (-1, 1):
-        for i, (y, z, r) in enumerate([(4, 66, 5.5), (92, 64, 5), (112, 66, 5), (132, 64, 5), (152, 66, 5)]):
-            x = s * (14.7 if y < 60 else 12.1)
-            strap(f"scroll{s}{i}", arc(y, z, r, 20, 330, 14), 0.7, 1.2, "bright", x, 0)
-            strap(f"curl{s}{i}", arc(y + r * 0.35, z, r * 0.45, 180, -120, 10), 0.7, 1.0, "bright", x, 0)
+        plate(f"stop{s}", t([(715, 288), (735, 276, 4), (806, 279, 4), (822, 312, 4), (722, 306, 6)]), 3.4, metal, s * 13.6, 0.9, 3)
+        plate(f"lock{s}", t([(800, 290), (858, 292, 6), (835, 335, 10), (775, 330, 10)]), 1.6, "steel", s * 12.6, 0.5)
+    for x, p, r in ((800, 338, 3.0), (613, 316, 1.7), (562, 463, 2.9)):
+        y, z = t.at(x, p)
+        screw(f"pin{x}", y, z, 12.6, r, metal)
+    # handle
+    shape = [(296, 284), (376, 281), (382, 322), (532, 325), (506, 500), (462, 815, 16), (430, 829), (162, 829),
+             (128, 815, 10), (134, 735, 60), (172, 670, 60), (228, 470), (258, 462, 10), (278, 380)]
+    plate("grip", t(shape), 32, handle, bevel=5.5, segments=6)
+    if handle == "grip_rubber":
+        inner = t([(298, 352), (512, 352), (488, 500), (448, 790, 10), (215, 790, 10), (225, 680), (268, 500)])
+        for s in (-1, 1):
+            pebbles(f"pebble{s}", inner, s * 16.0, s, 2.15, 0.95, 0.5, handle)
+    plate("well", t([(190, 874), (522, 874), (522, 881), (190, 881)]), 21, "bore", bevel=0)
+    with part("magazine"):
+        plate("mag_foot", t([(216, 882, 3), (534, 878, 6), (530, 893, 6), (218, 899, 3)]), 23, metal, bevel=0.9)
+        body = t([(262, 886), (448, 886), (528, 378), (342, 378)])
+        plate("mag_body", body, 17, "steel", bevel=1.6)
+        for i in range(6):
+            y, z = t.at(370 + i * 12, 830 - i * 66)
+            lathe(f"mag_hole{i}", [(8.3, 0), (8.65, 2.3)], "brass", z=z, axis="x", at=y, sides=14)
+        y, z = t.at(350, 372)
+        magazine_rounds(y, z, 5.6, 28)
+    top, low = t.at(435, 378), t.at(355, 884)
+    y, z = t.at(345, 110)
+    moving((0, *top), (0, *low), (0, low[0], low[1] - 2), (0, y, z), 36)
+    action((13, t.at(640, 0)[0], t.at(0, 80)[1]), 36)
+    empty("muzzle", tip + 1, bore)
+
+
+def scrolls(name, t, side, x, mat, lines):
+    """Raised engraving: spirals and waves, traced as lines on one side."""
+    for i, line in enumerate(lines):
+        strap(f"{name}{i}{side}", t(line), 0.9, 0.9, mat, side * x, 0)
+
+
+def spiral(cx, cy, r, turns, start=0, hand=1, steps=12):
+    n = int(steps * turns)
+    return [(cx + r * (1 - 0.85 * i / n) * math.cos(math.radians(start + hand * 360 * turns * i / n)),
+             cy + r * (1 - 0.85 * i / n) * math.sin(math.radians(start + hand * 360 * turns * i / n))) for i in range(n + 1)]
 
 
 def hand_cannon():
-    """Oversized single-action revolver, five chambers."""
-    axis, bore = 50, 72
-    plate("frame", [(-32, 30), (-40, 44), (-36, 62), (-24, 84), (-12, 92), (76, 92), (84, 84), (84, 34), (74, 27),
-                    (62, 27), (62, 82), (-2, 82), (-2, 30)], 24, "steel", bevel=2)
-    box("frame_floor", -4, 78, 22, 30, 22, "steel", bevel=1.4)
-    # cylinder with flutes and chambers
-    drum = lathe("cylinder", [(1, 0), (1, 25), (3, 27), (56, 27), (60, 24), (60, 0)], "blued", 0, 54, 60, 0.5)
+    """Huge engraved revolver with a slab barrel, a wooden handle and a cameo, as the game draws it."""
+    t = trace(0.2375, 490, 748)
+    gold, shine = "antique", "antique_bright"
+    bore, drum_z = t.at(0, 480)[1], t.at(0, 534)[1]
+    # frame with an open window for the cylinder
+    plate("frame", t([(541, 412, 5), (600, 419), (836, 420, 6), (856, 430), (856, 452), (598, 452), (588, 470), (586, 612),
+                      (797, 612), (797, 655, 16), (762, 673, 10), (590, 673, 8), (552, 660, 20), (472, 604, 40), (460, 556, 10),
+                      (494, 515, 8), (497, 476, 12), (522, 470, 8)]), 25, gold, bevel=1.5, segments=3)
+    # cylinder with six chambers
+    r = 19.6
+    y0, y1 = t.at(592, 0)[0], t.at(796, 0)[0]
+    drum = lathe("cylinder", [(y0, 0), (y0, r - 1.2), (y0 + 1.2, r), (y1 - 2, r), (y1, r - 2), (y1, 0)], shine, 0, drum_z, 72,
+                 0.4)
     cutters = []
-    for i in range(5):
-        a = math.radians(90 + 72 * i)
-        x, z = 17 * math.cos(a), 54 + 17 * math.sin(a)
-        lathe(f"case{i}", [(-1.4, 0), (-1.4, 7.6), (1.5, 7.6)], "brass", x, z, 24)
-        lathe(f"primer{i}", [(-1.7, 0), (-1.7, 2.4), (-1.3, 2.4)], "bright", x, z, 14)
-        a += math.radians(36)
-        cutters.append(rod(f"flute{i}", (29 * math.cos(a), 24, 54 + 29 * math.sin(a)),
-                           (29 * math.cos(a), 66, 54 + 29 * math.sin(a)), 6, "blued", 24))
-        rod(f"notch{i}", (26.2 * math.cos(a - 0.4), 6, 54 + 26.2 * math.sin(a - 0.4)),
-            (26.2 * math.cos(a - 0.4), 12, 54 + 26.2 * math.sin(a - 0.4)), 1.8, "bore", 10)
+    for i in range(6):
+        a = math.radians(90 + 60 * i)
+        x, z = 12.4 * math.cos(a), drum_z + 12.4 * math.sin(a)
+        lathe(f"case{i}", [(y0 - 1.3, 0), (y0 - 1.3, 5.9), (y0 + 1, 5.9)], "brass", x, z, 24)
+        lathe(f"primer{i}", [(y0 - 1.6, 0), (y0 - 1.6, 2), (y0 - 1.2, 2)], "bright", x, z, 14)
+        lathe(f"mouth{i}", [(y1 + 0.1, 0), (y1 + 0.1, 5.2), (y1 - 1, 5.2)], "bore", x, z, 24)
+        a += math.radians(30)
+        f = (r + 2.2) * math.cos(a), drum_z + (r + 2.2) * math.sin(a)
+        cutters.append(lathe(f"flute{i}", [(y0 + 16, 0), (y0 + 17, 2.4), (y0 + 20, 4.2), (y0 + 24, 4.8), (y1 + 4, 4.8), (y1 + 4, 0)],
+                             shine, *f, 20))
+        rod(f"notch{i}", ((r - 0.5) * math.cos(a - 0.45), y0 + 6, drum_z + (r - 0.5) * math.sin(a - 0.45)),
+            ((r - 0.5) * math.cos(a - 0.45), y0 + 11, drum_z + (r - 0.5) * math.sin(a - 0.45)), 1.1, "groove", 10)
     cut(drum, cutters)
-    # barrel, underlug, ejector rod
-    lathe("barrel_root", [(80, 0), (80, 17), (92, 17), (96, 14.5), (96, 0)], "steel", 0, bore, 40)
-    tube("barrel", 90, 262, 14, 8, "blued", z=bore, depth=90)
-    lathe("muzzle_ring", [(236, 14), (236, 16.4), (254, 16.4), (256, 14)], "steel", 0, bore, 40)
-    plate("lug", [(82, 36), (176, 36), (190, 44), (190, 62), (82, 62)], 14, "blued", bevel=2.4, segments=3)
-    rod("ejector", (0, 176, 48), (0, 204, 48), 4, "bright")
-    lathe("ejector_tip", [(202, 0), (202, 6), (208, 6), (210, 4), (210, 0)], "steel", 0, 48, 24)
-    box("rib", 82, 248, 85, 90, 9, "blued", bevel=0.7)
-    ribs("ribcut", 92, 226, 18, 89.4, 90.6, 9.2, "steel", 2)
-    plate("front_sight", [(226, 89), (250, 89), (248, 104), (242, 104)], 4, "steel", bevel=0.6)
-    lathe("bead", [(225, 0), (225.5, 2), (229, 2)], "brass", 0, 99, 14)
+    # barrel: rounded above, a flat slab with a slanted nose below
+    back = t.at(798, 0)[0]
+    side = [(3.0, 429, 1547), (6.5, 431, 1549), (9.6, 437, 1552), (11.8, 448, 1556), (13.2, 463, 1560), (13.6, 480, 1562),
+            (13.6, 512, 1557), (12.4, 517, 1556), (12.4, 522, 1555), (12.9, 526, 1553), (12.9, 592, 1528), (11.6, 600, 1524)]
+    extrude("barrel", [(w, t.at(0, p)[1], back, t.at(x, 0)[0]) for w, p, x in side], gold, 0.5, 2, 24)
+    nose = t.at(1561, 0)[0]
+    tube("barrel_ring", nose - 24, nose + 0.8, 10.4, 7.6, shine, z=bore, depth=90)
     for s in (-1, 1):
-        plate(f"rear_sight{s}", [(-8, 91), (8, 91), (6, 99), (-6, 99)], 4, "blued", s * 4.4, 0.5)
+        strap(f"barrel_line{s}", t([(805, 455), (1552, 455)]), 0.5, 0.7, shine, s * 12.5, 0)
+    plate("front_sight", t([(1400, 434), (1480, 401, 60), (1545, 388, 4), (1552, 434)]), 7, gold, bevel=0.9, segments=3)
+    plate("lug", t([(797, 592), (904, 592), (904, 602, 8), (884, 634, 16), (877, 669, 6), (797, 671)]), 17, shine, bevel=5,
+          segments=5)
+    lathe("ejector", [(t.at(876, 0)[0], 0), (t.at(876, 0)[0], 3.6), (t.at(890, 0)[0], 3.4), (t.at(890, 0)[0], 0)], shine, 0,
+          t.at(0, 650)[1], 20)
+    for s in (-1, 1):
+        plate(f"rear_sight{s}", t([(541, 400, 3), (572, 402, 3), (580, 420), (541, 420)]), 4, gold, s * 3.9, 0.5)
     # hammer
-    plate("hammer", [(-26, 62), (-14, 60), (-12, 80), (-24, 92), (-42, 102), (-50, 99), (-46, 93), (-32, 84)], 9, "steel",
-          bevel=1.4)
-    ribs("spur", -47, -38, 4, 98.5, 102.5, 9.6, "blued", 1.2)
-    screw("frame_screw", 70, 40, 12, 3.6)
-    screw("frame_screw2", -20, 48, 12, 3.6)
-    plate("gate", [(-3, 40), (8, 40), (8, 68), (-3, 68)], 4, "blued", 13, 1.2)
-    # plough handle
-    grip([(-30, 34), (4, 26), (8, 12), (0, -14), (-10, -44), (-16, -64), (-24, -74), (-60, -70), (-66, -60), (-58, -34),
-          (-48, -8), (-44, 16)], 33, "wood")
-    plate("backstrap", [(-46, 44), (-36, 40), (-40, 14), (-46, -8), (-56, -34), (-64, -60), (-60, -72), (-24, -77),
-                        (-22, -80), (-64, -77), (-71, -60), (-62, -32), (-52, -6), (-49, 18)], 17, "steel", bevel=1.6)
-    lathe("med_r", [(16, 0), (16, 5.6), (17.4, 5), (17.4, 0)], "brass", z=10, axis="x", at=-20, sides=28)
-    lathe("med_l", [(-16, 0), (-16, 5.6), (-17.4, 5), (-17.4, 0)], "brass", z=10, axis="x", at=-20, sides=28)
-    guard(2, 60, 25, 33, "steel", 10)
-    trigger(22, 24, "blued", 7)
-    empty("muzzle", 263, bore)
-    action((0, -4, 54), 0)
+    plate("hammer", t([(415, 478, 4), (450, 481, 8), (470, 496, 8), (500, 470), (545, 470), (545, 540), (500, 520), (455, 503, 8),
+                       (441, 490, 6), (418, 488, 3)]), 7.5, gold, bevel=0.9, segments=3)
+    for x, p, radius in ((562, 445, 3.0), (575, 655, 3.0), (685, 631, 2.8), (758, 640, 2.2)):
+        y, z = t.at(x, p)
+        screw(f"screw{x}", y, z, 12.5, radius, shine)
+    y, z = t.at(537, 565)
+    for s in (-1, 1):
+        lathe(f"rosette{s}", [(s * 12, 0), (s * 12, 5.4), (s * 13.6, 5.0), (s * 13.6, 3.8), (s * 12.9, 3.4), (s * 12.9, 2.4),
+                              (s * 14.2, 1.8), (s * 14.2, 0)], shine, z=z, axis="x", at=y, sides=28)
+        scrolls("frame_scroll", t, s, 12.7, shine, [
+            spiral(520, 615, 22, 1.4, 200), spiral(500, 575, 15, 1.2, 90, -1), spiral(552, 625, 16, 1.2, 20),
+            spiral(528, 510, 16, 1.3, 120), spiral(558, 500, 13, 1.1, 300, -1), [(478, 590), (500, 625, 40), (545, 650)],
+            [(515, 540), (505, 520, 20), (520, 490)], [(560, 590), (572, 560, 30), (568, 520)], spiral(566, 482, 9, 1, 60)])
+        scrolls("vine", t, s, 13.1, shine, [
+            spiral(1100, 560, 26, 1.7, 60), [(1112, 582), (1150, 578, 40), (1200, 582, 60), (1290, 575, 120), (1400, 540, 160),
+                                             (1470, 550, 60), (1512, 582)],
+            spiral(1206, 556, 17, 1.4, 110, -1), spiral(1165, 560, 13, 1.1, 220), [(1040, 556), (1060, 566, 20), (1078, 556)],
+            [(1052, 574), (1070, 578, 20), (1084, 570)], [(1066, 538), (1080, 548, 10), (1086, 540)],
+            [(1130, 540), (1150, 552, 20), (1180, 540)], [(1480, 556), (1494, 560, 10), (1498, 548)],
+            [(1240, 578), (1256, 560, 20), (1276, 562)], [(1330, 562), (1344, 544, 20), (1362, 548)]])
+    # handle
+    plate("grip", t([(406, 590, 26), (424, 558, 20), (462, 560), (474, 606, 20), (552, 662, 10), (560, 680), (560, 718, 6),
+                     (500, 722, 40), (452, 742, 50), (430, 800, 70), (426, 944), (202, 920), (228, 860), (300, 700, 120),
+                     (378, 610, 40)]), 29, "walnut", bevel=6, segments=6)
+    plate("cap", t([(196, 918, 5), (426, 942, 5), (436, 952, 4), (432, 969, 5), (198, 935, 5)]), 31, shine, bevel=1.6,
+          segments=3)
+    for x, p, radius in ((435, 581, 2.5), (533, 700, 2.5), (229, 899, 2.5), (392, 921, 2.5)):
+        y, z = t.at(x, p)
+        screw(f"grip_screw{x}", y, z, 14.4, radius, "bright")
+    y, z = t.at(352, 767)
+    for s in (-1, 1):
+        oval(f"cameo{s}", [(s * 13, 1), (s * 15.2, 1), (s * 16.4, 0.86), (s * 17.2, 0.6), (s * 17.6, 0.3), (s * 17.7, 0)],
+             "ivory", y, z, 10.6, 15.4, 12)
+        oval(f"cameo_rim{s}", [(s * 13, 1.16), (s * 15.3, 1.16), (s * 16.1, 1.08), (s * 15.9, 0.98), (s * 14, 0.98)], shine, y, z,
+             10.6, 15.4, 12)
+        for i in range(22):  # wreath of leaves
+            if 4 <= i <= 7:
+                continue
+            a = math.radians(360 * i / 22)
+            lean = math.radians(12)
+            u, v = 13.8 * math.cos(a), 18.6 * math.sin(a)
+            oval(f"leaf{s}{i}", [(s * 14, 1), (s * 15.1, 0.9), (s * 15.9, 0.5), (s * 16.1, 0)], shine,
+                 y + u * math.cos(lean) + v * math.sin(lean), z - u * math.sin(lean) + v * math.cos(lean), 1.3, 3.1,
+                 -math.degrees(a) + (28 if i % 2 else -28), 12)
+    strap("guard", t([(572, 668), (568, 744, 18), (582, 764, 14), (704, 764, 24), (752, 724, 30), (754, 690, 20), (770, 668)]),
+          9, 3.2, gold, bevel=1, segments=3)
+    strap("trigger", t([(652, 668), (640, 704, 30), (648, 732, 20), (670, 750)]), 6.5, 3.6, gold, bevel=1, segments=3)
+    empty("muzzle", nose + 1, bore)
+    action((0, y0 - 5, drum_z), 0)
+
+
+def load_shell(y, z, handle, travel):
+    """A full shell where it lies before it is pushed into the tube; handle: what the hand pulls to load the first one."""
+    with part("magazine"):
+        lathe("shell_base", [(y - 33, 0), (y - 33, 10.6), (y - 31.5, 10.6), (y - 31, 9.8), (y - 17, 9.8), (y - 17, 0)], "brass", 0, z, 28)
+        lathe("shell_primer", [(y - 33.3, 0), (y - 33.3, 3), (y - 32.8, 3.2)], "bright", 0, z, 16)
+        lathe("shell_hull", [(y - 17, 0), (y - 17, 9.6), (y + 30, 9.6), (y + 32, 8.6), (y + 32, 6.5), (y + 29.5, 5), (y + 29, 0)], "red", 0, z, 28)
+        for i in range(8):
+            a = math.radians(45 * i)
+            rod(f"shell_fold{i}", (2 * math.cos(a), y + 29.2, z + 2 * math.sin(a)), (7.5 * math.cos(a), y + 31.5, z + 7.5 * math.sin(a)), 0.5,
+                "groove", 6)
+    moving((0, y + 75, z), (0, y - 10, z - 38), (0, y - 6, z), handle, travel)
 
 
 # ---- shotguns ---------------------------------------------------------------
 
 def pump_shotgun():
-    plate("receiver", [(-20, 30), (-34, 44), (-26, 74), (-8, 82), (168, 82), (174, 76), (174, 34), (160, 28)], 36, "blued",
-          bevel=3, segments=3)
-    plate("port", [(62, 56), (138, 56), (138, 74), (62, 74)], 1.0, "bore", 17.8, 0)
+    """Pump gun whose receiver and stock are one smooth polymer shell, with a ribbed wrist and ghost-ring sight."""
+    t = trace(0.56, 580, 170)
+    poly, steel = "shell_polymer", "phosphate"
+    bore, low = t.at(0, 70)[1], t.at(0, 122)[1]
+    shell = plate("shell", t([(20, 147), (425, 106, 4), (450, 124, 10), (560, 110, 30), (600, 92, 20), (658, 46, 20), (700, 42),
+                              (1020, 42, 4), (1026, 50), (1026, 101), (985, 103), (985, 152, 4), (775, 156), (625, 154, 20),
+                              (560, 160, 40), (512, 205, 30), (505, 244, 5), (470, 250, 20), (418, 246, 6), (412, 234),
+                              (216, 309), (206, 322, 5), (192, 320, 5), (60, 374, 4), (30, 300), (10, 190)]), 38, poly,
+                  bevel=8, segments=6)
+    taper(shell, [(t.at(20, 0)[0], 1.08), (t.at(420, 0)[0], 0.98), (t.at(520, 0)[0], 0.90), (t.at(640, 0)[0], 1.0),
+                  (t.at(1030, 0)[0], 1.0)])
+    pad = plate("butt", t([(8, 165, 12), (30, 145, 14), (52, 143), (50, 200, 90), (62, 290, 90), (88, 363), (60, 375, 8),
+                           (44, 372, 8), (12, 235, 60)]), 42, "grip_rubber", bevel=7, segments=5)
+    taper(pad, [(t.at(0, 0)[0], 1.02), (t.at(90, 0)[0], 1.02)])
+    for s in (-1, 1):
+        for i in range(16):  # short cuts in the pad
+            p = 168 + i * 12
+            strap(f"pad{s}{i}", t([(20 + i * 1.6, p), (48 + i * 1.6, p + 2)]), 0.7, 1.4, "groove", s * 21.3, 0)
+        for i in range(22):  # ridges round the wrist
+            k = i / 21
+            upper = (430 + 168 * k, 138 - 26 * k)
+            lower = (420 + 190 * k ** 0.8, 240 - 92 * min(1, k * 1.35) ** 0.8)
+            mid = ((upper[0] + lower[0]) / 2 + 16 * (1 - k) + 4, (upper[1] + lower[1]) / 2 + 2)
+            if lower[1] - upper[1] > 16:
+                half = 19 * (0.98 - 0.08 * (mid[0] - 420) / 100 if mid[0] < 520 else 0.90 + 0.10 * (mid[0] - 520) / 120)
+                strap(f"ridge{s}{i}", t([upper, (*mid, 60), lower]), 1.8, 2.3, poly, s * (half + 0.2), 0.6)
+        strap(f"seam{s}", t([(800, 100), (1020, 101)]), 0.5, 0.8, "groove", s * 19.0, 0)
+        strap(f"seam_up{s}", t([(800, 100), (800, 152)]), 0.5, 0.8, "groove", s * 19.0, 0)
+    plate("port", t([(842, 53, 22), (986, 50, 22), (988, 94, 22), (844, 95, 22)]), 1.0, "bore", 18.9, 0)
     with part("bolt"):
-        plate("bolt", [(66, 58), (112, 58), (112, 72), (66, 72)], 1.6, "bright", 17.6, 0.6)
-    action((20, 100, 65), 80)
-    lathe("shell", [(114, 0), (114, 8), (136, 8), (136, 0)], "red", 11.4, 65, 20)
-    tube("barrel", 168, 640, 12.5, 9.4, "blued", z=66, depth=120)
-    tube("magazine", 168, 560, 14, 0.1, "blued", z=38, depth=0.5)
-    lathe("mag_cap", [(556, 14), (558, 16.5), (580, 16.5), (588, 11), (590, 0)], "steel", 0, 38, 36)
-    ribs("cap_grip", 561, 577, 6, 24, 52, 30, "blued", 1.4)
-    strap("band", arc(540, 52, 1, 90, 90, 1) + [(540, 24)], 34, 14, "steel", bevel=2)
-    # rib and beads
-    box("rib", 176, 632, 80.5, 83, 7, "blued", bevel=0.4)
-    for i in range(16):
-        box(f"post{i}", 184 + i * 28, 190 + i * 28, 77, 81, 4, "blued", bevel=0.3)
-    lathe("bead", [(626, 0), (626, 2.6), (632, 2.6), (633, 0)], "brass", 0, 86, 16)
-    # pump: grooved wood on steel bars
-    with part("slide"):
-        lathe("pump", [(288, 15), (288, 21), (294, 24.5), (424, 24.5), (438, 20), (440, 15)], "wood", 0, 39, 44, 1.2)
-        for i in range(11):
-            y = 304 + i * 11
-            lathe(f"groove{i}", [(y, 24), (y, 25.4), (y + 6, 25.4), (y + 6, 24)], "wood", 0, 39, 44, 0.6)
+        plate("bolt", t([(852, 62, 8), (976, 60, 8), (976, 84, 8), (852, 85, 8)]), 1.6, "steel", 18.9, 0.5)
+        y, z = t.at(963, 72)
+        rod("handle", (18, y, z), (27, y, z), 3.4, "steel", 20)
+    for x, p in ((655, 108), (772, 126)):
+        y, z = t.at(x, p)
         for s in (-1, 1):
-            box(f"bar{s}", 170, 292, 36, 44, 3, "steel", s * 15.5, 0.6)
-    # stock with a pistol wrist
-    grip([(-16, 74), (-22, 34), (4, 26), (0, 6), (-12, -10), (-34, -22), (-58, -18), (-74, 2), (-120, 6), (-352, -52),
-          (-356, 52), (-140, 62), (-84, 58), (-48, 66)], 38, "wood")
-    plate("butt", [(-352, -54), (-372, -56), (-378, 0), (-374, 54), (-355, 54)], 38, "rubber", bevel=5, segments=4)
-    ribs("butt_line", -363, -356, 2, -52, 52, 39, "bright", 1.2)
-    guard(6, 74, 29, 32, "blued", 12)
-    trigger(30, 28, "steel", 8)
-    screw("pin", 40, 42, 18, 3)
-    screw("pin2", 150, 42, 18, 3)
-    box("saddle", 24, 142, 44, 50, 3, "dark", -19.5, 0.8)
-    for i in range(6):
-        y = 34 + i * 18
-        lathe(f"spare{i}", [(28, 0), (28, 8.4), (34, 8.4), (34, 7.6), (76, 7.6), (77, 0)], "red", -27, 0, 24, axis="z",
-              at=y)
-        lathe(f"spare_base{i}", [(26, 0), (26, 9), (28, 9), (28, 8), (37, 8), (37, 7.6)], "brass", -27, 0, 24, axis="z",
-              at=y)
-    empty("muzzle", 641, 66)
+            lathe(f"pin{x}{s}", [(s * 18.6, 0), (s * 18.6, 2.6), (s * 19.3, 2.3), (s * 19.3, 0)], "steel", z=z, axis="x", at=y,
+                  sides=20)
+    # barrel, magazine tube and its cap
+    tip = t.at(1795, 0)[0]
+    tube("barrel", t.at(1020, 0)[0], tip, 10.6, 9.2, steel, z=bore, depth=120)
+    lathe("magazine", [(t.at(985, 0)[0], 0), (t.at(985, 0)[0], 12.4), (t.at(1500, 0)[0], 12.4), (t.at(1500, 0)[0], 0)], steel, 0,
+          low, 40)
+    a = t.at(1478, 0)[0]
+    lathe("cap", [(a, 12), (a + 8, 13), (a + 9, 15.2), (a + 46, 15.2), (a + 52, 12.5), (a + 54, 8), (a + 54, 0)], poly, 0, low, 44,
+          0.5)
+    for i in range(20):
+        g = math.radians(18 * i)
+        rod(f"knurl{i}", (15.2 * math.cos(g), a + 13, low + 15.2 * math.sin(g)), (15.2 * math.cos(g), a + 42, low + 15.2 * math.sin(g)),
+            0.9, poly, 8)
+    plate("barrel_lug", t([(1470, 84), (1536, 84, 4), (1528, 104), (1478, 104)]), 11, steel, bevel=1.4)
+    strap("sling_loop", t([(1484, 138), (1490, 158, 8), (1510, 158, 8), (1514, 138)]), 5, 3, steel, bevel=0.8)
+    # pump
+    with part("slide"):
+        plate("pump", t([(1008, 101, 6), (1214, 101), (1218, 86, 4), (1246, 86, 4), (1252, 101), (1456, 106, 6), (1462, 126, 10),
+                         (1440, 160, 14), (1300, 162), (1150, 172), (1005, 180, 16), (976, 164, 10), (984, 130)]), 45, poly,
+              bevel=8, segments=6)
+        for s in (-1, 1):
+            strap(f"wave{s}", t([(1006, 112), (1030, 145, 40), (1075, 142, 50), (1130, 128, 80), (1300, 110, 120), (1440, 108)]), 1.6,
+                  2.4, poly, s * 22.4, 0.7)
+            for i in range(31):
+                x = 1046 + i * 13
+                upper = 148 - 36 * min(1, (x - 1046) / 190) ** 0.8
+                strap(f"rib{s}{i}", t([(x + 6, upper + 6), (x, 158 if x > 1100 else 164)]), 1.6, 3.2, poly, s * 22.6, 0.6)
+            box(f"bar{s}", t.at(860, 0)[0], t.at(1216, 0)[0], t.at(0, 104)[1], t.at(0, 95)[1], 3, steel, s * 13.5, 0.5)
+    action((21, t.at(905, 0)[0], t.at(0, 72)[1]), 78)
+    plate("gate", t([(806, 152), (962, 152), (962, 154), (806, 154)]), 21, "bore", bevel=0)
+    load_shell(t.at(884, 0)[0], low, (0, t.at(1225, 0)[0], t.at(0, 172)[1]), 78)
+    # guard and trigger
+    outer = t([(622, 150), (794, 150), (712, 200, 24), (665, 206, 24), (642, 196, 16)])
+    y, z = t.at(684, 172)
+    hoop("guard", outer, arc(y, z, 20, 0, 345, 23, 11.5), 13, poly, bevel=1.5)
+    strap("trigger", t([(664, 150), (652, 172, 16), (664, 196)]), 7, 3.4, "steel", bevel=1)
+    # sights
+    for s in (-1, 1):
+        plate(f"ghost_wing{s}", t([(668, 46), (672, 20, 10), (688, 4, 8), (706, 4, 10), (722, 21, 12), (760, 24, 5), (762, 46)]), 3,
+              steel, s * 8, 0.7)
+    plate("ghost_base", t([(668, 46), (670, 34, 4), (760, 30, 4), (762, 46)]), 18, steel, bevel=0.8)
+    y, z = t.at(697, 18)
+    ring("ghost_ring", y, z, 4.6, 1.3, steel)
+    strap("ghost_post", [(y, z - 4.4), (y, z - 11)], 4, 2.4, steel)
+    for s in (-1, 1):
+        plate(f"front_wing{s}", t([(1688, 56), (1706, 18, 10), (1738, 15, 10), (1762, 56)]), 2.4, steel, s * 6.4, 0.6)
+    plate("front_base", t([(1682, 60), (1690, 50, 4), (1756, 50, 4), (1766, 60)]), 15, steel, bevel=0.8)
+    y, z = t.at(1700, 30)
+    rod("front_bead", (0, y, z), (0, y + 24, z), 1.5, "red", 14)
+    plate("front_post", t([(1700, 50), (1706, 26), (1738, 26), (1744, 50)]), 2.2, steel, bevel=0.4)
+    empty("muzzle", tip + 1, bore)
 
 
 def auto_shotgun():
-    """Box-fed semi-automatic with a shroud and drum."""
-    plate("receiver", [(-30, 30), (-40, 40), (-40, 78), (-30, 88), (190, 88), (198, 80), (198, 40), (186, 30)], 42, "dark",
-          bevel=3, segments=3)
-    plate("port", [(70, 60), (146, 60), (146, 80), (70, 80)], 1.0, "bore", 20.8, 0)
+    """Dual-mode combat shotgun: slotted heat shield, deep ribbed fore-end, metal stock folded over the top."""
+    t = trace(0.40, 145, 380)
+    poly, dark, grey = "olive_polymer", "phosphate", "parkerized"
+    bore, low = t.at(0, 145)[1], t.at(0, 217)[1]
+    plate("receiver", t([(120, 150, 20), (300, 128), (470, 107, 30), (692, 107), (692, 250), (200, 250), (110, 240)]), 36, dark,
+          bevel=5, segments=5)
+    plate("housing", t([(203, 241), (692, 241), (692, 264, 6), (640, 262), (205, 265)]), 34, grey, bevel=1.4)
+    plate("port", t([(454, 130, 16), (600, 124), (642, 136, 20), (642, 178), (330, 179, 6), (330, 163, 6), (470, 161)]), 0.9, "bore",
+          17.9, 0)
     with part("bolt"):
-        plate("bolt", [(74, 62), (124, 62), (124, 78), (74, 78)], 2, "steel", 20.4, 0.6)
-    action((23, 108, 70), 50)
-    with part("slide"):
-        rod("handle", (20, 96, 72), (44, 96, 72), 5, "steel")
-    box("handle_slot", 42, 102, 69, 75, 1.0, "bore", 20.9, 0)
-    box("well", 84, 152, 29.4, 32, 32, "bore", bevel=0)
-    moving((0, 118, 52), (0, 118, 28), (0, 118, -40), (36, 96, 72), 50)
-    box("top_rail", -26, 300, 88, 93, 18, "dark", bevel=0.6)
-    ribs("rail", -22, 292, 28, 93, 97, 21, "dark", 5.4)
-    # shroud with vents over the barrel
-    plate("shroud", [(196, 38), (430, 38), (438, 46), (438, 82), (430, 88), (196, 88)], 40, "polymer", bevel=6, segments=4)
-    for i in range(7):
-        y = 216 + i * 30
-        for s in (-1, 1):
-            plate(f"slot{i}{s}", [(y, 58), (y + 18, 58), (y + 24, 70), (y + 6, 70)], 0.8, "bore", s * 20.0, 0)
-    tube("barrel", 430, 560, 13, 9.4, "blued", z=66, depth=120)
-    lathe("brake", [(520, 13), (520, 18), (556, 18), (560, 15), (560, 9.6)], "steel", 0, 66, 36)
-    for i in range(3):
-        for s in (-1, 1):
-            box(f"brake{i}{s}", 525 + i * 10, 531 + i * 10, 60, 72, 1.4, "bore", s * 17.6, 0)
-    lathe("gas_plug", [(436, 12), (470, 12), (474, 9), (474, 0)], "steel", 0, 44, 30)
-    # drum magazine
-    with part("magazine"):
-        lathe("drum", [(-33, 0), (-33, 46), (-28, 52), (28, 52), (33, 46), (33, 0)], "polymer", z=-18, axis="x", at=118,
-              sides=52)
-        for s in (-1, 1):
-            lathe(f"hub{s}", [(s * 33, 0), (s * 33, 16), (s * 37, 14), (s * 37, 0)], "steel", z=-18, axis="x", at=118, sides=30)
-            for k in range(8):
-                a = math.radians(45 * k)
-                strap(f"spoke{s}{k}", [(118 + 19 * math.cos(a), -18 + 19 * math.sin(a)),
-                                       (118 + 42 * math.cos(a), -18 + 42 * math.sin(a))], 2.4, 5, "polymer", s * 33.4, 0.8)
-        box("feed", 86, 150, 20, 34, 30, "polymer", bevel=2)
-        box("feed_top", 90, 146, 30, 48, 25, "polymer", bevel=1.5)
-        magazine_rounds(92, 50, 8, 52)
-    grip([(-24, 34), (18, 32), (12, 10), (4, -20), (-4, -58), (-10, -66), (-46, -64), (-48, -54), (-38, -18), (-34, 8)], 32,
-         "rubber", (-28, 14, 0, -48, -10))
-    # skeleton stock
-    plate("stock_top", [(-38, 74), (-38, 58), (-250, 52), (-250, 72)], 22, "dark", bevel=3)
-    plate("stock_low", [(-38, 46), (-38, 36), (-226, -30), (-250, -30), (-250, -14)], 18, "dark", bevel=3)
-    plate("butt", [(-248, -44), (-272, -44), (-276, 0), (-272, 78), (-248, 78)], 34, "rubber", bevel=5, segments=4)
-    strap("fore_grip", [(300, 38), (296, 0), (290, -34)], 28, 26, "rubber", bevel=7)
-    guard(10, 74, 32, 32, "dark", 13)
-    trigger(32, 31, "steel", 8)
-    plate("front_sight", [(410, 88), (430, 88), (424, 108), (416, 108)], 5, "steel", bevel=0.6)
-    screw("pin", 6, 44, 21, 3.4)
-    screw("pin2", 176, 44, 21, 3.4)
-    empty("muzzle", 561, 66)
+        plate("bolt", t([(466, 130, 10), (604, 128, 10), (634, 142, 8), (634, 158), (470, 158, 8)]), 1.8, grey, 17.6, 0.6)
+        y, z = t.at(592, 171)
+        lathe("knob", [(17, 0), (17, 3), (24, 3), (26, 5), (34, 5), (35, 4), (35, 0)], "steel", z=z, axis="x", at=y, sides=24)
+    action((20, t.at(560, 0)[0], t.at(0, 142)[1]), 60, slide=False)
+    plate("gate", t([(508, 263), (672, 263), (672, 266), (508, 266)]), 21, "bore", bevel=0)
+    load_shell(t.at(590, 0)[0], low, (20, y, z - 12), 60)
+    # handle with its rear cap
+    plate("grip", t([(28, 172, 16), (68, 142, 20), (112, 132, 12), (150, 196, 10), (204, 243), (208, 296, 8), (236, 334, 8),
+                     (214, 342, 16), (188, 395, 60), (154, 490, 80), (149, 530, 8), (156, 550, 5), (28, 556, 30), (4, 522, 16),
+                     (10, 465, 60), (62, 370, 60), (92, 330, 30), (86, 296, 30), (28, 262, 26), (22, 225, 20)]), 35, poly, bevel=6.5,
+          segments=6)
+    for s in (-1, 1):
+        for i, (a, b, p) in enumerate(((98, 184, 352), (84, 176, 384), (68, 166, 412), (52, 158, 442), (40, 150, 471), (32, 146, 500))):
+            plate(f"grip_bar{s}{i}", t([(a, p + 6, 4), (b, p, 4), (b - 3, p + 9, 4), (a - 4, p + 17, 4)]), 1.8, poly, s * 17.4, 0.6, 3)
+        y, z = t.at(56, 196)
+    screw("cap_screw", y, z, 17.2, 4, "steel")
+    y, z = t.at(95, 133)
+    strap("sling", arc(y, z, 11, -20, 200, 14), 3, 2.6, "steel", bevel=0.8)
+    strap("guard", t([(222, 332), (262, 349, 30), (300, 356, 30), (335, 340, 20), (350, 314)]), 11, 3, dark, bevel=0.9)
+    strap("trigger", t([(246, 262), (236, 288, 20), (246, 314, 20), (262, 332)]), 7, 4, dark, bevel=1)
+    plate("safety_block", t([(334, 262), (446, 266), (436, 296, 10), (362, 322, 10), (336, 312, 8)]), 15, dark, bevel=1.4)
+    for s in (-1, 1):
+        plate(f"lever{s}", t([(404, 272, 6), (414, 246, 6), (490, 243, 6), (492, 270, 6)]), 5, dark, s * 18.5, 1.2, 3)
+    for x, p in ((242, 232), (363, 232), (655, 230)):
+        y, z = t.at(x, p)
+        screw(f"pin{x}", y, z, 17.9, 2.2, "steel")
+    # heat shield round the barrel
+    plate("shield", t([(690, 92, 10), (938, 92, 40), (988, 106, 30), (1498, 108, 10), (1510, 122), (1512, 190), (900, 200),
+                       (884, 276), (690, 277, 6)]), 45, grey, bevel=8, segments=6)
+    slots = [(722, 800, 130), (818, 895, 130), (912, 990, 130), (1008, 1086, 130), (770, 846, 205), (722, 800, 230), (770, 846, 257)]
+    for s in (-1, 1):
+        for i, (a, b, p) in enumerate(slots):
+            x = 22.6
+            plate(f"slot{s}{i}", t([(a, p - 6, 5), (b, p - 6, 5), (b, p + 6, 5), (a, p + 6, 5)]), 0.6, "bore", s * x, 0)
+    # fore-end
+    plate("fore", t([(906, 144, 20), (1452, 142, 30), (1534, 188, 20), (1548, 204, 6), (1545, 296, 8), (1440, 300, 40),
+                            (1385, 316, 60), (1280, 316, 60), (1215, 298, 60), (1130, 290), (916, 292, 10), (908, 311, 8),
+                            (880, 306, 8), (882, 190, 14), (900, 184, 10)]), 57, poly, bevel=10, segments=7)
+    for s in (-1, 1):
+        for i in range(13):
+            x = 938 + i * 31
+            low_end = 284 if x < 1180 else 250
+            plate(f"fore_rib{s}{i}", t([(x, 160, 8), (x + 21, 160, 8), (x + 21, low_end, 8), (x, low_end, 8)]), 2.4, poly, s * 28.2, 0.9,
+                  3)
+        y, z = t.at(1488, 270)
+        lathe(f"fore_screw{s}", [(s * 28, 0), (s * 28, 4.6), (s * 29.2, 4.2), (s * 29.2, 2.6), (s * 28.4, 2.4), (s * 28.4, 0)], "groove",
+              z=z, axis="x", at=y, sides=24)
+    # barrel, choke, magazine tube
+    tip = t.at(1995, 0)[0]
+    tube("barrel", t.at(1495, 0)[0], t.at(1900, 0)[0], 10.4, 9.2, grey, z=bore, depth=10)
+    a = t.at(1888, 0)[0]
+    tube("choke", a, tip, 12.4, 9.2, grey, z=bore, depth=110)
+    for i in range(4):
+        lathe(f"choke_ring{i}", [(a + 6 + i * 4, 12.3), (a + 6 + i * 4, 13), (a + 8 + i * 4, 13), (a + 8 + i * 4, 12.3)], grey, 0, bore, 40)
+    a, b = t.at(1540, 0)[0], t.at(1982, 0)[0]
+    lathe("tube", [(a, 0), (a, 11.6), (b - 1.5, 11.6), (b, 10), (b, 0)], grey, 0, low, 44)
+    for i in range(5):
+        y = a + 4 + i * 6.4
+        lathe(f"collar{i}", [(y, 11.5), (y + 1, 14.6), (y + 4.4, 14.6), (y + 5.4, 11.5)], grey, 0, low, 44)
+    y = t.at(1620, 0)[0]
+    lathe("flange", [(y, 11.5), (y, 17), (y + 1, 18), (y + 3, 18), (y + 4, 17), (y + 4, 11.5)], grey, 0, low, 44)
+    plate("front_sight", t([(1778, 128), (1784, 118), (1832, 112, 8), (1838, 68, 4), (1864, 68, 4), (1880, 112), (1890, 128)]), 6, grey,
+          bevel=0.9)
+    plate("shield_lug", t([(1462, 110), (1466, 99, 3), (1488, 99, 3), (1492, 110)]), 8, dark, bevel=0.6)
+    # stock folded forward: two pressed side plates and a web, with holes right through
+    arm = t([(112, 150, 20), (160, 125, 10), (440, 29, 40), (500, 5, 40), (816, 5, 4), (816, 88, 4), (530, 90, 60), (440, 112, 60),
+             (160, 194, 20), (118, 190, 20)])
+    for s in (-1, 1):
+        side = plate(f"arm{s}", arm, 3, grey, s * 20.5, 0.7)
+        holes = []
+        for x in (540, 606, 672, 738):
+            y, z = t.at(x, 44)
+            holes.append(lathe(f"hole{s}{x}", [(s * 14, 0), (s * 14, 9.8), (s * 28, 9.8), (s * 28, 0)], grey, z=z, axis="x", at=y, sides=32))
+            lathe(f"hole_rim{s}{x}", [(s * 21.8, 9.8), (s * 22.5, 10.2), (s * 22.5, 11.2), (s * 21.8, 11.8)], grey, z=z, axis="x", at=y,
+                  sides=32)
+        cut(side, holes)
+        strap(f"press{s}", t([(178, 152, 14), (440, 52, 20), (474, 42, 14), (478, 66, 14), (440, 84, 20), (184, 174, 14), (168, 164, 8)]),
+              1.0, 1.6, grey, s * 22.1, 0.4, closed=True)
+        y, z = t.at(138, 160)
+        lathe(f"pivot{s}", [(s * 17, 0), (s * 17, 9), (s * 23.4, 9), (s * 24, 8.2), (s * 24, 5), (s * 23.2, 4.6), (s * 23.2, 0)], dark, z=z,
+              axis="x", at=y, sides=36)
+    plate("web", t([(440, 31, 40), (500, 7, 40), (816, 7), (816, 14), (502, 14, 40), (444, 38, 40)]), 40, grey, bevel=0.5)
+    plate("hook", t([(832, 5, 4), (1072, 13, 4), (1064, 80, 20), (1050, 92, 10), (1000, 86), (836, 78, 6)]), 46, grey, bevel=3,
+                 segments=4)
+    for x, p in ((853, 17), (853, 52), (889, 55)):
+        y, z = t.at(x, p)
+        screw(f"hook_screw{x}{p}", y, z, 23, 3, "steel")
+    empty("muzzle", tip + 1, bore)
 
 
 # ---- automatic weapons --------------------------------------------------------
 
 def machine_pistol():
-    plate("receiver", [(-46, 34), (-52, 42), (-52, 78), (-46, 84), (128, 84), (136, 76), (136, 40), (128, 34)], 34, "dark",
-          bevel=2.4, segments=3)
-    plate("port", [(30, 58), (72, 58), (72, 74), (30, 74)], 1.0, "bore", 16.8, 0)
+    """Compact polymer sub machine gun: clip in the handle, folded stock on the right, fore grip, lugged steel muzzle."""
+    t = trace(0.22, 520, 690, 6)
+    poly = "shell_polymer"
+    bore = t.at(1300, 401)[1]
+    plate("upper", t([(128, 150, 12), (136, 96, 6), (380, 122), (1050, 206), (1130, 212), (1182, 242, 16), (1194, 300, 10),
+                      (1200, 514, 10), (1076, 516), (1060, 420), (126, 300)]), 37, poly, bevel=3.4, segments=4)
+    plate("lower", t([(64, 318), (70, 360, 30), (376, 428, 40), (414, 462, 20), (412, 540), (396, 600), (352, 872, 6),
+                              (440, 888), (600, 906, 8), (604, 770), (648, 590, 20), (632, 530, 20), (664, 462, 20), (700, 448, 10),
+                              (790, 462, 20), (846, 516, 30), (900, 524), (1190, 516), (1190, 380), (740, 340)]), 33, poly, bevel=5,
+                  segments=5)
+    strap("guard", t([(634, 520), (652, 570, 30), (710, 592, 30), (780, 602, 30), (822, 588, 20), (868, 530), (884, 512)]), 15, 3.4,
+          poly, bevel=1, segments=3)
+    strap("trigger", t([(722, 440), (708, 495, 30), (720, 540, 20), (752, 563)]), 7, 3.8, poly, bevel=1)
+    for s in (-1, 1):
+        for i in range(13):  # ribs of the handle, front and back
+            k = i / 12
+            a = (524 - 26 * k, 622 + 232 * k)
+            plate(f"front_rib{s}{i}", t([a, (a[0] + 104 - 2 * k, a[1] + 10), (a[0] + 103, a[1] + 20), (a[0] - 1, a[1] + 10)]), 2.6, poly,
+                  s * 15.9, 0.5)
+            b = (402 - 40 * k, 592 + 236 * k)
+            plate(f"back_rib{s}{i}", t([b, (b[0] + 36 + 24 * k, b[1] + 6), (b[0] + 35 + 24 * k, b[1] + 15), (b[0] - 2, b[1] + 9)]), 2.6,
+                  poly, s * 15.9, 0.5)
+        plate(f"catch{s}", t([(514, 544, 5), (556, 548), (574, 522, 8), (594, 522, 8), (580, 578, 8), (514, 568, 5)]), 2.4, poly,
+              s * 17.0, 0.7)
+        plate(f"selector{s}", t([(548, 418, 5), (604, 424, 5), (604, 458, 5), (548, 450, 5)]), 6, "steel", s * 17.5, 1)
+        for i in range(10):  # slashes on the nose
+            x, p = 1078 - 50 * i if i < 5 else 878, 286 + 13 * min(i, 4) + (0 if i < 5 else 17 * (i - 4))
+            if p < 330:
+                strap(f"slash{s}{i}", t([(x, p), (1168, p + (1168 - x) * 0.13)]), 0.5, 1.0, "groove", s * 18.5, 0)
+        for i in range(7):
+            p = 408 + i * 15
+            strap(f"slash_low{s}{i}", t([(1086, p), (1186, p + 10)]), 0.5, 1.0, "groove", s * 18.5, 0)
+        strap(f"side_line{s}", t([(345, 138), (1020, 224)]), 0.5, 1.6, "groove", s * 18.1, 0)
+    # port with the bolt
+    plate("port_rim", t([(408, 186, 24), (600, 206, 24), (590, 308, 20), (398, 284, 20)]), 1.4, poly, 18.4, 0.6)
+    plate("port", t([(418, 196, 20), (590, 216, 20), (580, 298, 14), (410, 276, 14)]), 0.8, "bore", 19.0, 0)
     with part("bolt"):
-        plate("bolt", [(33, 60), (56, 60), (56, 72), (33, 72)], 1.8, "bright", 16.5, 0.6)
-    action((19, 51, 66), 46)
-    ribs("cooling", 88, 124, 6, 48, 72, 35, "dark", 2.4, 2)
+        plate("bolt", t([(426, 204, 14), (584, 222, 14), (574, 290, 8), (420, 270, 8)]), 1.5, "steel", 18.9, 0.5)
+        y, z = t.at(566, 254)
+        lathe("bolt_hole", [(19.75, 0), (19.8, 4.4)], "bore", z=z, axis="x", at=y, sides=24)
+    action((21, t.at(510, 245)[0], t.at(510, 245)[1]), 32)
+    # rail, sights, charging handle
+    plate("rail", t([(350, 126), (384, 110), (1052, 196), (1052, 214), (350, 140)]), 17, poly, bevel=0.6)
+    for i in range(12):
+        x = 392 + i * 55
+        p = 110 + (x - 384) * 0.1287
+        plate(f"tooth{i}", t([(x, p - 2), (x + 8, p - 12), (x + 30, p - 9), (x + 34, p + 6), (x, p + 4)]), 21, poly, bevel=0.5)
+    for s in (-1, 1):
+        plate(f"rear_sight{s}", t([(276, 106), (290, 54, 5), (350, 54, 8), (382, 110), (360, 122), (280, 114)]), 5, poly, s * 5.4, 0.7)
+        plate(f"front_sight{s}", t([(1050, 212), (1092, 204), (1112, 190, 5), (1130, 192, 5), (1172, 232)]), 3, poly, s * 7, 0.6)
+    plate("rear_bar", t([(276, 106), (284, 78), (366, 84), (382, 110), (360, 122), (280, 114)]), 15, poly, bevel=0.6)
+    plate("front_post", t([(1112, 214), (1116, 194), (1126, 195), (1132, 218)]), 2, "steel", bevel=0.3)
+    y, z = t.at(312, 108)
+    screw("sight_screw", y, z, 7.9, 2.2, "steel")
     with part("slide"):
-        lathe("knob", [(82, 0), (82, 5), (90, 5), (94, 8), (102, 8), (103, 0)], "steel", 0, 0, 24, axis="z", at=60)
-    box("knob_slot", 4, 70, 84, 84.8, 7, "bore", bevel=0)
-    tube("barrel", 134, 182, 8, 4.6, "blued", z=62, depth=60)
-    lathe("nut", [(134, 14), (144, 14), (146, 11), (146, 8)], "steel", 0, 62, 8)
-    lathe("suppressor", [(160, 8), (160, 17), (163, 18.5), (300, 18.5), (304, 16), (304, 5)], "blued", 0, 62, 44, 0.6)
-    lathe("supp_bore", [(304, 5), (260, 5), (260, 0)], "bore", 0, 62, 24)
-    for i in range(3):
-        lathe(f"supp_ring{i}", [(176 + i * 8, 18.3), (176 + i * 8, 19.4), (180 + i * 8, 19.4), (180 + i * 8, 18.3)], "steel",
-              0, 62, 44)
-    # magazine through the grip
-    grip([(-26, 38), (22, 38), (18, 12), (13, -20), (8, -56), (-38, -56), (-36, -20), (-30, 10)], 31, "polymer",
-         (-24, 18, 10, -44, -5))
+        plate("handle", t([(138, 80, 6), (224, 90, 6), (224, 148, 4), (136, 140, 6)]), 30, poly, bevel=1.4, segments=3)
+        for i in range(4):
+            plate(f"handle_rib{i}", t([(146 + i * 18, 86), (154 + i * 18, 87), (154 + i * 18, 143), (146 + i * 18, 142)]), 31.4, poly,
+                  bevel=0.5)
+        plate("handle_bar", t([(215, 104), (272, 110), (272, 128), (215, 122)]), 9, "steel", bevel=0.6)
+    # stock folded along the right side: rail, hinge and the butt beside the fore grip
+    plate("stock_rail", t([(20, 256, 8), (78, 250, 6), (764, 356), (746, 416), (20, 314, 8)]), 9, poly, 20.5, 1.6, 3)
+    plate("stock_line", t([(74, 222, 5), (126, 216), (770, 338), (764, 354), (74, 248)]), 5, poly, 19, 0.8)
+    plate("stock_hinge", t([(754, 372, 6), (776, 358, 8), (1050, 386, 12), (1072, 400, 10), (1072, 545), (1000, 545, 10), (950, 512, 20),
+                            (890, 490, 30), (800, 440, 20), (750, 416)]), 11, poly, 21, 2.2, 4)
+    plate("stock_butt", t([(934, 604, 20), (966, 560, 20), (956, 524), (1000, 545), (1072, 530), (1072, 940, 10), (1040, 958, 12),
+                           (978, 954, 8)]), 11, poly, 21, 2.2, 4)
+    strap("butt_line", t([(976, 560), (984, 940)]), 0.6, 1.4, "groove", 26.5, 0)
+    for i in range(9):
+        plate(f"butt_tooth{i}", t([(1028, 440 + i * 53, 8), (1074, 440 + i * 53), (1074, 468 + i * 53), (1040, 468 + i * 53, 10)]), 3, poly,
+              25.5, 0.7)
+    # fore grip
+    plate("fore_grip", t([(960, 505), (1196, 505), (1190, 520, 8), (1120, 522, 20), (1104, 560, 20), (1132, 690, 20), (1146, 850),
+                          (1156, 990, 10), (984, 998, 10), (972, 850)]), 29, poly, bevel=6, segments=6)
+    for i in range(10):
+        p = 690 + i * 17
+        x = 1128 + i * 1.8
+        plate(f"fore_rib{i}", t([(x - 56, p - 4), (x + 4, p + 2), (x + 5, p + 10), (x - 55, p + 4)]), 28.6, poly, bevel=0.5)
+    plate("hook", t([(1192, 470), (1266, 478, 14), (1252, 510, 10), (1271, 604, 6), (1240, 613, 6), (1220, 540, 20), (1196, 514)]), 9, poly,
+          bevel=1.4, segments=3)
+    # muzzle with its lugs
+    a, tip = t.at(1180, 400)[0], t.at(1385, 410)[0]
+    k = (tip - a) / 100
+    lathe("muzzle_steel", [(a, 0), (a, 12), (a + 12 * k, 12), (a + 14 * k, 14.6), (a + 24 * k, 14.6), (a + 26 * k, 13), (a + 46 * k, 13),
+                           (a + 49 * k, 14.8), (a + 57 * k, 14.8), (a + 60 * k, 12.8), (a + 97 * k, 12.8), (tip, 12), (tip, 10.2)],
+          "bright", 0, bore, 52)
+    lathe("muzzle_cup", [(tip, 10.2), (tip - 26, 10.2), (tip - 26, 4.6)], "steel", 0, bore, 44)
+    lathe("muzzle_bore", [(tip - 26, 4.6), (tip - 70, 4.6), (tip - 70, 0)], "bore", 0, bore, 32)
+    lathe("nose_ring", [(a - 4, 17), (a + 2, 17), (a + 4, 15), (a + 4, 11)], poly, 0, bore, 44)
+    # clip
+    plate("well", t([(392, 884), (580, 903), (580, 909), (392, 890)]), 24, "bore", bevel=0)
     with part("magazine"):
-        plate("magazine", [(5, -54), (-34, -54), (-46, -166), (-8, -170)], 21, "blued", bevel=1.6)
-        plate("mag_foot", [(-5, -167), (-49, -163), (-51, -172), (-5, -177)], 26, "polymer", bevel=2)
-        plate("mag_body", [(13, 28), (-24, 28), (-33, -56), (4, -56)], 19, "blued", bevel=1.4)
-        magazine_rounds(-18, 30, 5, 27)
-    plate("well", [(7, -50), (-37, -50), (-37, -56.4), (7, -56.4)], 24, "bore", bevel=0)
-    moving((0, -5.5, 28), (0, -14.7, -56), (0, -26, -130), (0, 60, 94), 46)
-    guard(18, 74, 36, 34, "dark", 12)
-    trigger(34, 35, "steel", 8)
-    for s in (-1, 1):
-        plate(f"selector{s}", [(-20, 44), (-4, 46), (-4, 50), (-18, 52)], 3, "steel", s * 18, 0.8)
-        # folding wire stock
-        rod(f"wire{s}", (s * 13, -50, 70), (s * 13, -190, 66), 3.4, "steel")
-        rod(f"wire_drop{s}", (s * 13, -190, 66), (s * 13, -206, 0), 3.4, "steel")
-    rod("wire_butt", (-14, -206, 0), (14, -206, 0), 3.4, "steel")
-    rod("wire_top", (-14, -190, 66), (14, -190, 66), 3.4, "steel")
-    plate("front_sight", [(116, 84), (130, 84), (126, 98), (120, 98)], 4, "steel", bevel=0.6)
-    for s in (-1, 1):
-        plate(f"rear_sight{s}", [(-44, 84), (-34, 84), (-36, 96), (-42, 96)], 4, "steel", s * 5.4, 0.6)
-    screw("pin", -30, 60, 17, 3)
-    screw("pin2", 110, 42, 17, 2.6)
-    empty("muzzle", 305, 62)
+        plate("mag_body", t([(430, 424), (606, 444), (578, 912), (552, 1284, 14), (490, 1300, 14), (362, 1266, 6), (390, 890)]), 21, "smoke",
+              bevel=2, segments=3)
+        for s in (-1, 1):
+            strap(f"mag_rail{s}", t([(458, 915), (434, 1236)]), 0.8, 1.1, "smoke", s * 10.6, 0.3)
+            strap(f"mag_rail_b{s}", t([(488, 915), (466, 1240)]), 0.8, 1.1, "smoke", s * 10.6, 0.3)
+            for i in range(3):
+                strap(f"mag_step{s}{i}", t([(448 - 8 * i, 994 + 97 * i), (486 - 8 * i, 1000 + 97 * i)]), 1.4, 1.8, "smoke", s * 10.6, 0.5)
+                y, z = t.at(463 - 7 * i, 950 + 97 * i)
+                lathe(f"mag_hole{s}{i}", [(s * 10.55, 0), (s * 10.75, 2.1)], "brass", z=z, axis="x", at=y, sides=14)
+        y, z = t.at(440, 430)
+        magazine_rounds(y, z, 5, 27)
+    top, out, hold = t.at(520, 430), t.at(486, 898), t.at(466, 1130)
+    y, z = t.at(180, 114)
+    moving((0, *top), (0, *out), (0, *hold), (0, y, z), 32)
+    empty("muzzle", tip + 1, bore)
 
 
 def assault_rifle():

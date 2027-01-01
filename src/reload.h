@@ -1,5 +1,6 @@
 // Reloading by hand: drop the magazine, take a fresh one from the waist, push it in, and work the
-// slide if the gun had run dry. No game or headset code in here, so tests\test_reload.cpp can play it.
+// slide if the gun had run dry. Shotguns take single shells into the tube instead, at any time, and an empty one
+// wants its pump or handle worked once. No game or headset code in here, so tests\test_reload.cpp can play it.
 #pragma once
 #include "vr.h"
 
@@ -22,6 +23,7 @@ struct ReloadInput {
     int ammo;      // rounds the game says are left
     float dt;
     bool locks;    // the slide stays back when the gun is empty
+    int capacity;  // rounds that fit, for a gun loaded shell by shell
 };
 
 enum ReloadEvent {
@@ -67,6 +69,9 @@ struct Reload {
     bool grabBefore = false, ejectBefore = false;
     float slide = 0, slideFrom = 0, fallTime = 0;
     float toGo = 0;        // how far the guided magazine still has to go
+    bool more = false;     // still closed after a shell went in: it takes the next one at the belt
+    int pending = 0;       // shells in the tube of a gun that has not been pumped yet
+    int rounds = 0;        // at EV_READY: what a gun loaded shell by shell now holds
     Pose mag = {}, fall = {};  // where to draw the carried and the falling magazine
     Vec3 fallSpeed = {};
 
@@ -100,48 +105,18 @@ struct Reload {
         fallTime = 0;
     }
 
-    unsigned Step(const Clip &c, const ReloadInput &in)
+    void Fall(float dt)
+    {
+        if (!falling) return;
+        fallSpeed.y -= 9.8f * dt;
+        fall.p = fall.p + fallSpeed * dt;
+        fallTime += dt;
+        if (fallTime > 1.2f) falling = false;
+    }
+
+    unsigned MoveSlide(const Clip &c, const ReloadInput &in, Vec3 hand, bool let, float rest)
     {
         unsigned ev = 0;
-        bool grab = in.grab && in.tracked;
-        bool press = grab && !grabBefore, let = !grab && grabBefore;
-        bool eject = in.eject && !ejectBefore;
-        grabBefore = grab;
-        reaching = grab && (reaching || press);
-        ejectBefore = in.eject;
-
-        Vec3 out = c.well - c.top;
-        float depth = Length(out);
-        out = out * (1 / depth);
-        Pose toGun = Inverse(in.gun);
-        Vec3 hand = Compose(toGun, in.hand).p;
-
-        if (falling) {
-            fallSpeed.y -= 9.8f * in.dt;
-            fall.p = fall.p + fallSpeed * in.dt;
-            fallTime += in.dt;
-            if (fallTime > 1.2f) falling = false;
-        }
-        if (eject && magIn && !slideHeld) {
-            magIn = closing = false;
-            Drop(in.gun, Rotate(in.gun.q, out) * 1.2f);
-            ev |= EV_EJECT;
-        }
-
-        if (in.ammo > 0) closing = false;
-        const float rest = in.locks && in.ammo <= 0 && !closing ? c.travel : 0;
-        if (reaching && magIn && !carrying && AtSlide(c, in)) {
-            slideHeld = true;
-            reaching = false;
-            pulled = false;
-            slideFrom = hand.z - slide;
-            ev |= EV_SLIDE;
-        } else if (reaching && !carrying && AtBelt(in)) {  // also before the old magazine is out
-            carrying = true;
-            guiding = reaching = false;
-            ev |= EV_TAKE;
-        }
-
         if (slideHeld) {
             slide = fminf(fmaxf(hand.z - slideFrom, 0), c.travel);
             if (slide > 0.65f * c.travel && !pulled) {
@@ -163,6 +138,124 @@ struct Reload {
             if (needRack) ev |= EV_READY;
             needRack = false;
         }
+        return ev;
+    }
+
+    // A shell lies on top of the fist, under the thumb, and points away from the arm.
+    static Pose ShellInHand(const Clip &c, const Pose &hand)
+    {
+        const Quat q = { -0.70711f, 0, 0, 0.70711f };
+        return Compose(hand, { q, Vec3{ 0, -0.02f, -0.04f } - Rotate(q, c.hold) });
+    }
+
+    // A gun with a tube under the barrel. c.hold is the middle of a shell lying in the opening.
+    unsigned StepTube(const Clip &c, const ReloadInput &in)
+    {
+        unsigned ev = 0;
+        bool grab = in.grab && in.tracked;
+        bool press = grab && !grabBefore, let = !grab && grabBefore;
+        grabBefore = grab;
+        reaching = grab && (reaching || press);
+        more = grab && more;
+        Pose toGun = Inverse(in.gun);
+        Vec3 hand = Compose(toGun, in.hand).p;
+        Fall(in.dt);
+
+        if (in.ammo > 0) {
+            closing = needRack = false;
+            if (pending) {  // the game filled it up by itself
+                rounds = in.ammo + pending < in.capacity ? in.ammo + pending : in.capacity;
+                pending = 0;
+                ev |= EV_READY;
+            }
+        }
+        const float rest = in.locks && in.ammo <= 0 && !closing ? c.travel : 0;
+        if (reaching && !carrying && AtSlide(c, in)) {
+            slideHeld = true;
+            reaching = pulled = false;
+            slideFrom = hand.z - slide;
+            ev |= EV_SLIDE;
+        } else if ((reaching || more) && !carrying && !slideHeld && AtBelt(in)) {
+            carrying = true;
+            guiding = reaching = more = false;
+            ev |= EV_TAKE;
+        }
+        ev |= MoveSlide(c, in, hand, let, rest);
+        if (ev & EV_HOME && ev & EV_READY) {
+            rounds = pending;
+            pending = 0;
+        }
+
+        if (carrying) {
+            mag = ShellInHand(c, in.hand);
+            Pose rel = Compose(toGun, mag);
+            Vec3 d = rel.p + Rotate(rel.q, c.hold) - c.hold;
+            if (!guiding && Length(d) < 0.11f && in.ammo + pending < in.capacity) {
+                guiding = true;
+                toGo = 1;
+            }
+            if (guiding) {  // up into the opening, then forward into the tube
+                toGo -= in.dt / 0.18f;
+                float up = fminf(fmaxf(toGo * 2 - 1, 0), 1), on = fminf(fmaxf(1 - toGo * 2, 0), 1);
+                mag = Compose(in.gun, { { 0, 0, 0, 1 }, { 0, -0.038f * up, 0.01f * up - 0.075f * on } });
+            }
+            if (guiding && (let || toGo <= 0)) {
+                carrying = guiding = false;
+                more = grab;
+                ev |= EV_SEAT;
+                if (in.ammo > 0) {
+                    rounds = in.ammo + 1;
+                    ev |= EV_READY;
+                } else {
+                    pending++;
+                    needRack = true;
+                }
+            } else if (let) {
+                carrying = false;
+                Drop(mag, {});
+            }
+        }
+        return ev;
+    }
+
+    unsigned Step(const Clip &c, const ReloadInput &in)
+    {
+        unsigned ev = 0;
+        bool grab = in.grab && in.tracked;
+        bool press = grab && !grabBefore, let = !grab && grabBefore;
+        bool eject = in.eject && !ejectBefore;
+        grabBefore = grab;
+        reaching = grab && (reaching || press);
+        ejectBefore = in.eject;
+
+        Vec3 out = c.well - c.top;
+        float depth = Length(out);
+        out = out * (1 / depth);
+        Pose toGun = Inverse(in.gun);
+        Vec3 hand = Compose(toGun, in.hand).p;
+
+        Fall(in.dt);
+        if (eject && magIn && !slideHeld) {
+            magIn = closing = false;
+            Drop(in.gun, Rotate(in.gun.q, out) * 1.2f);
+            ev |= EV_EJECT;
+        }
+
+        if (in.ammo > 0) closing = false;
+        const float rest = in.locks && in.ammo <= 0 && !closing ? c.travel : 0;
+        if (reaching && magIn && !carrying && AtSlide(c, in)) {
+            slideHeld = true;
+            reaching = false;
+            pulled = false;
+            slideFrom = hand.z - slide;
+            ev |= EV_SLIDE;
+        } else if (reaching && !carrying && AtBelt(in)) {  // also before the old magazine is out
+            carrying = true;
+            guiding = reaching = false;
+            ev |= EV_TAKE;
+        }
+
+        ev |= MoveSlide(c, in, hand, let, rest);
 
         if (carrying) {
             mag = InHand(c, in.hand);

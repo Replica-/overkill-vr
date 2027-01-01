@@ -57,8 +57,12 @@ With every crosshair but Normal, a shot goes exactly where the barrel points, ho
   that, and bring it near the grip: it snaps in. If you shot it empty the slide is locked back: grab it, pull and let go. A round left in the chamber can
   still be fired, and needs no cocking.
 
-The magnum, automatic shotgun, machine pistol and assault rifle have magazines. The hand cannon (a revolver), pump
-shotgun and crossbow do not, so they always reload the arcade way. The minigun never needs reloading.
+  The two shotguns have no magazine: take single shells from your belt and push them in under the gun, at any time and as
+  many as fit. A hand that stays closed takes the next one when it is back at the belt. Shot empty, the pump shotgun wants its
+  pump, the automatic one its handle, pulled back and let go once.
+
+The magnum, machine pistol and assault rifle have magazines. The hand cannon (a revolver) and the crossbow always reload the
+arcade way. The minigun never needs reloading.
 
 ## Controls
 

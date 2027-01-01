@@ -9,7 +9,7 @@ import struct
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Vector, noise
 from mathutils.bvhtree import BVHTree
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -44,6 +44,35 @@ def collect():
                          [(turn @ normals[i].vector).normalized() for i in t.loops], mat))
         ev.to_mesh_clear()
     return tris, parts
+
+
+def grained(tris, parts):
+    """Wood cut into small pieces, so that its streaks can be painted on the corners."""
+    out, own = [], []
+    for (points, normals, mat), part in zip(tris, parts):
+        todo = [(list(points), list(normals))]
+        while todo:
+            p, n = todo.pop()
+            i = max(range(3), key=lambda k: (p[k] - p[(k + 1) % 3]).length)
+            j, k = (i + 1) % 3, (i + 2) % 3
+            if mat.name not in kit.GRAIN or (p[i] - p[j]).length < 0.0026:
+                out.append((p, n, mat))
+                own.append(part)
+                continue
+            mid, turn = (p[i] + p[j]) / 2, (n[i] + n[j]).normalized()
+            todo += [([p[i], mid, p[k]], [n[i], turn, n[k]]), ([mid, p[j], p[k]], [turn, n[j], n[k]])]
+    return out, own
+
+
+def paint(mat, p):
+    """Base colour at a point."""
+    if mat.name not in kit.GRAIN:
+        return mat["base"]
+    dark, lean = kit.GRAIN[mat.name]
+    across = p.y - p.z * lean
+    k = 0.5 + 0.5 * noise.noise(Vector((p.x * 90, across * 330 + 1.5 * noise.noise(p * 40), p.z * 22)))
+    k = min(max((k - 0.25) * 1.7 + 0.2 * noise.noise(Vector((p.x * 200, across * 900, p.z * 50))), 0), 1)
+    return [d + (b - d) * k for d, b in zip(dark, mat["base"])]
 
 
 def occlusion(tris):
@@ -102,9 +131,9 @@ def export(name, tris, parts):
 
 def add(tris, ao, index, verts, order):
     for points, normals, mat in tris:
-        base = [int(255 * c + 0.5) for c in mat["base"]]
         extra = (int(255 * mat["metal"] + 0.5), int(255 * mat["rough"] + 0.5), 0, 0)
         for p, n in zip(points, normals):
+            base = [int(255 * c + 0.5) for c in paint(mat, p)]
             # Blender x right, y forward, z up -> x right, y up, -z forward
             v = struct.pack("<6f8B", p.x, p.z, -p.y, n.x, n.z, -n.y, *base, int(255 * ao(p, n) + 0.5), *extra)
             if v not in index:
@@ -162,7 +191,7 @@ def main():
         bpy.context.view_layer.update()
         bpy.ops.wm.save_as_mainfile(filepath=str(HERE / f"{name}.blend"), compress=True)
         private.clean_file(HERE / f"{name}.blend")
-        tris, parts = collect()
+        tris, parts = grained(*collect())
         export(name, tris, parts)
         if "--preview" in args:
             if "--apart" in args and kit.ANCHORS:  # magazine half out, slide back
