@@ -119,6 +119,7 @@ void PlayerMove(VrFrame *frame, RawButtons *raw, float dt)
     GameGun g = GameHeld();
     if (g.model < 0) return;
     const Clip &c = WeaponClip(g.model);
+    const bool tube = g.model == MODEL_PUMP || g.model == MODEL_AUTO_SHOTGUN;
     const bool byHand = g_settings.reload == RELOAD_HANDS && c.travel > 0;
 
     // Whom to shoot at: stay with one, else the nearest that stands in front.
@@ -149,7 +150,42 @@ void PlayerMove(VrFrame *frame, RawButtons *raw, float dt)
     bool grab = false;
     if (reload >= 0) {
         reload += dt;
-        if (byHand) {
+        if (byHand && tube) {
+            // Three shells from the belt into the tube, one after the other with a closed hand, then the pump or handle.
+            const float r = reload, each = 1.05f, first = 0.35f, rack = first + 3 * each, n = (r - first) / each;
+            const Vec3 see = r < rack ? Vec3{ 0.0f, -0.24f, -0.50f } : Vec3{ 0.02f, -0.16f, -0.5f };
+            if (r < rack + 1.0f) {
+                headYaw = headYaw * 0.4f + atan2f(-see.x, -see.z) * 0.6f;
+                headPitch = atan2f(see.y, -see.z) * 0.75f;
+                headTime = 0.18f;
+            }
+            place = { 0.09f, -0.10f, -0.40f };
+            want = r < rack ? Look(0.30f, 0.30f) : Look(0.05f, 0.12f);
+            speed = 0.10f;
+            leftSpeed = 0.085f;
+            Pose own = Inverse(Reload::ShellInHand(c, { { 0, 0, 0, 1 }, {} }));
+            auto shell = [&](Vec3 off) { return Compose(Compose(gun, { { 0, 0, 0, 1 }, off }), own); };
+            auto handle = [&](float back) { return Compose(gun, { Mul({ 0, 0.3007f, 0, 0.9537f }, { 0, 0, 0.70711f, 0.70711f }), c.slide + Vec3{ -0.01f, -0.03f, back } }); };
+            const float start = g.model == MODEL_PUMP ? 0 : c.travel;
+            Pose to = { leftTurn, { -0.2f, -0.6f, -0.15f } };  // the belt
+            if (r < rack) {
+                const float in = n > 0 ? (n - floorf(n)) * each : 0;
+                if (in > 0.42f) to = shell({ -0.03f, -0.15f, 0.07f });
+                if (in > 0.72f) to = shell({ 0, -0.04f, 0.01f });
+                grab = r > first + 0.30f;
+            } else {
+                const float s = r - rack;
+                to = handle(start);
+                if (s > 0.42f) grab = true;
+                if (s > 0.52f) to = handle(c.travel + 0.03f);
+                if (s > 0.80f) to = handle(g.model == MODEL_PUMP ? -0.02f : c.travel + 0.03f);
+                if (s > 0.95f) grab = g.model == MODEL_PUMP && s < 1.1f;
+                if (s > 1.15f) to = { { 0.7071f, 0, 0, 0.7071f }, left = { -0.2f, -0.5f, -0.25f } };
+                if (s > 1.3f) reload = -1, wait = 0.3f;
+            }
+            left = to.p;
+            leftTurn = to.q;
+        } else if (byHand) {
             // Down at the gun, over to the belt, back to the gun, and up at the enemy again.
             Vec3 see = reload > 0.45f && reload < 1.25f ? Vec3{ -0.09f, -0.36f, -0.42f } : Vec3{ 0.02f, -0.14f, -0.42f };
             if (reload < 2.95f) {
@@ -213,8 +249,8 @@ void PlayerMove(VrFrame *frame, RawButtons *raw, float dt)
             pull -= dt;
             raw->down[1][B_TRIGGER] = pull > 0;
         } else if (wait <= 0 && Dot(aim, d) > 0.9985f) {
-            pull = 0.10f;
-            wait = 0.42f + 0.12f * sinf(clock * 7);
+            pull = g.model == MODEL_MACHINE_PISTOL ? 0.55f : 0.10f;  // that one in bursts
+            wait = pull + 0.32f + 0.12f * sinf(clock * 7);
             raw->down[1][B_TRIGGER] = true;
         }
     }
